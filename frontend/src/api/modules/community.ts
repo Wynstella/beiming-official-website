@@ -120,7 +120,18 @@ export const getMyTicket = (ticketId: string) => get<unknown>(ep.community.meTic
 // ── 活动（用户侧） ──
 export const getMyRegistrations = () => get<unknown>(ep.activity.meRegistrations())
 export const registerActivity = (activityId: string) => post<unknown>(ep.activity.register(activityId))
-export const cancelRegistration = (registrationId: string) => post<unknown>(ep.activity.cancelRegistration(registrationId))
+/**
+ * 取消报名。
+ *
+ * 后端要求 body 带 `reason`（进审计）和 `idempotencyKey`。原来的封装是
+ * 无 body 的 POST，一发就 400/40001 —— 和内容模块那批「无 body PATCH」同一个坑。
+ * 调用方不传理由时给一句默认的，至少别让用户因为「没写理由」取消不了。
+ */
+export const cancelRegistration = (registrationId: string, reason = '用户取消报名') =>
+  post<unknown>(ep.activity.cancelRegistration(registrationId), {
+    reason,
+    idempotencyKey: `cancel-${registrationId}-${Date.now()}`,
+  })
 export const getMyCheckIn = (activityId: string) => get<unknown>(ep.activity.meCheckIn(activityId))
 export const getMyRewards = () => get<unknown>(ep.activity.meRewards())
 

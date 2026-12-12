@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuthStore } from '../../store/authStore'
+import { MyRegistrationsDrawer } from '../../components/activity/MyRegistrationsDrawer'
 import { ActivityCreateDrawer } from '../../components/activity/ActivityCreateDrawer'
 import { PageLayout } from '../../components/layout/PageLayout'
 import { LoadingState } from '../../components/feedback/LoadingState'
@@ -64,6 +65,9 @@ export function ActivityListPage() {
   const [sort, setSort] = useState('createdAt_desc')
   const [reloadKey, setReloadKey] = useState(0)
   const [creating, setCreating] = useState(false)
+  /** 「我的报名」抽屉：报名留下后果（名额 / 签到），报完必须能查能退 */
+  const [myOpen, setMyOpen] = useState(false)
+  const [notice, setNotice] = useState('')
   const role = useAuthStore((state) => state.user?.role)
   const canStaff = role === 'HELPER' || role === 'ADMIN' || role === 'OWNER'
   const navigate = useNavigate()
@@ -100,6 +104,19 @@ export function ActivityListPage() {
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-text-secondary">
             服务器活动的报名安排、举办时间与结果发布。
           </p>
+          {Boolean(role) && (
+            <button
+              type="button"
+              className="mt-3 mr-2 rounded-sm border border-rim px-2.5 py-1 text-[12px] text-text-secondary transition-colors hover:border-indigo hover:text-indigo"
+              onClick={() => {
+                setNotice('')
+                setMyOpen(true)
+              }}
+            >
+              我的报名
+            </button>
+          )}
+          {notice && <p className="mt-3 text-[12.5px] text-jade">{notice}</p>}
           {canStaff && (
             <button
               type="button"
@@ -226,6 +243,15 @@ export function ActivityListPage() {
             setCreating(false)
             setReloadKey((key) => key + 1)
             if (activity?.activityId) navigate(`${ROUTES.ACTIVITIES}/${activity.activityId}`)
+          }}
+        />
+      )}
+      {myOpen && (
+        <MyRegistrationsDrawer
+          onClose={() => setMyOpen(false)}
+          onNotice={(message) => {
+            setMyOpen(false)
+            setNotice(message)
           }}
         />
       )}
