@@ -199,7 +199,23 @@ class ActivityController {
         validatePage(page, pageSize);
         List<Map<String, Object>> items = store.registrations.values().stream()
                 .filter(registration -> registration.userId.equals(actor.userId))
-                .map(ActivityRegistrationRecord::currentUserView)
+                .map(registration -> {
+                    Map<String, Object> view = new LinkedHashMap<>(registration.currentUserView());
+                    /*
+                     * 带上活动摘要（2026-12-13）。报名字段只有 activityId，
+                     * 用户在「我的报名」里看到一串 ID 是没法用的 —— 他要知道
+                     * 自己报的是哪一场、几点开始。这里直接补在响应里，
+                     * 而不是让前端按 activityId 再逐条拉详情（N+1）。
+                     * 活动已删除时四个摘要给 null，报名记录本身照常返回。
+                     */
+                    ActivityRecord activity = store.activities.get(registration.activityId);
+                    view.put("activityTitle", activity == null ? null : activity.title);
+                    view.put("activityStartAt", activity == null ? null : activity.startAt);
+                    view.put("activityEndAt", activity == null ? null : activity.endAt);
+                    view.put("activityLocationText", activity == null ? null : activity.locationText);
+                    view.put("activityStatus", activity == null ? null : activity.status);
+                    return view;
+                })
                 .toList();
         return ok(request, page(items, page, pageSize));
     }

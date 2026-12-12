@@ -549,6 +549,58 @@ class ActivityEngagementCoreBehaviorContractTest {
         assertThat(registered.at("/data/participant/memberId").asText()).isEqualTo("mem-001");
     }
 
+    @Test
+    @DisplayName("我的报名要带活动摘要，否则列表只剩一串 activityId 没法看")
+    void myRegistrationsCarryActivitySummary() throws Exception {
+        String activityId = createApprovedPublishedEvent("mysum-event-1", 5, 0);
+        performJson(registerRequest(activityId, "member-user-1-token"), registerBody("reg-mysum-1"), 201);
+
+        JsonNode mine = performJson(get("/api/v1/activity/me/registrations")
+                .header("Authorization", bearer("member-user-1-token")), 200);
+
+        JsonNode target = null;
+        for (JsonNode item : mine.at("/data/items")) {
+            if (activityId.equals(item.path("activityId").asText())) {
+                target = item;
+            }
+        }
+        assertThat(target).as("刚报的那条应该在列表里").isNotNull();
+        // 报名字段照旧
+        assertThat(target.path("registrationId").asText()).startsWith("areg-");
+        // 活动摘要：用户必须知道自己报的是哪一场、几点开始
+        assertThat(target.path("activityTitle").asText()).isNotBlank();
+        assertThat(target.path("activityStartAt").asText()).isNotBlank();
+        assertThat(target.path("activityEndAt").asText()).isNotBlank();
+        assertThat(target.path("activityStatus").asText()).isEqualTo("REGISTRATION_OPEN");
+        assertNoSecrets(mine);
+    }
+
+    @Test
+    @DisplayName("活动被删了，报名记录还在，用户要能看到是哪一场被取消了")
+    void myRegistrationsSurviveDeletedActivity() throws Exception {
+        String activityId = createApprovedPublishedEvent("mysum-gone-1", 3, 0);
+        performJson(registerRequest(activityId, "member-user-1-token"), registerBody("reg-mysum-2"), 201);
+
+        performJson(patch("/api/v1/activity/admin/events/" + activityId + "/delete")
+                .header("Authorization", bearer("admin-token")),
+                Map.of("reason", "测试：删活动后报名记录仍在", "idempotencyKey", "del-mysum-1",
+                        "confirmText", "DELETE_ACTIVITY_EVENT"), 200);
+
+        JsonNode mine = performJson(get("/api/v1/activity/me/registrations")
+                .header("Authorization", bearer("member-user-1-token")), 200);
+        boolean found = false;
+        for (JsonNode item : mine.at("/data/items")) {
+            if (activityId.equals(item.path("activityId").asText())) {
+                found = true;
+                // 活动删了但记录还在：标题仍要看得见，状态说清楚它已经没了。
+                // 给 null 虽然「干净」，但用户只会看到一条没有名字的空记录。
+                assertThat(item.path("activityTitle").asText()).isNotBlank();
+                assertThat(item.path("activityStatus").asText()).isEqualTo("DELETED");
+            }
+        }
+        assertThat(found).as("活动删了，报名记录本身要留下，不能凭空消失").isTrue();
+    }
+
     private String createApprovedPublishedEvent(String idempotencyKey, int capacity, int waitlistCapacity) throws Exception {
         JsonNode event = performJson(post("/api/v1/activity/admin/events").header("Authorization", bearer("admin-token")),
                 with(with(eventBody(idempotencyKey), "capacity", capacity), "waitlistCapacity", waitlistCapacity), 201);
