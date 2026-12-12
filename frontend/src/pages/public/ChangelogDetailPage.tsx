@@ -2,6 +2,18 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { BackNav } from '../../components/content/BackNav'
+import { SideDrawer } from '../../components/common/SideDrawer'
+import { StatusTransitionPanel, type TransitionAction } from '../../components/admin/StatusTransitionPanel'
+import { contentStatusLabel } from '../../components/content/ContentEditorDrawer'
+import { usePermissions } from '../../hooks/usePermissions'
+import {
+  ACTION_META,
+  allowedActionsFor,
+  getAdminRelease,
+  transitionAdminRelease,
+  type AdminChangelogRelease,
+  type ChangelogAction,
+} from '../../api/modules/changelogAdmin'
 import { PageLayout } from '../../components/layout/PageLayout'
 import { LoadingState } from '../../components/feedback/LoadingState'
 import { ErrorState } from '../../components/feedback/ErrorState'
@@ -70,6 +82,86 @@ export function ChangelogDetailPage() {
   const [reloadKey, setReloadKey] = useState(0)
   const { data, loading, error, run } = useRequest<ChangelogReleaseDetail>()
   const { data: list, run: runList } = useRequest<PageResult<ReleaseBrief>>()
+  const { user } = usePermissions()
+  const [adminOpen, setAdminOpen] = useState(false)
+  const [adminRelease, setAdminRelease] = useState<AdminChangelogRelease | null>(null)
+  const [adminLoading, setAdminLoading] = useState(false)
+  const [adminError, setAdminError] = useState<string | null>(null)
+  const [actionBusy, setActionBusy] = useState(false)
+  const [actionNotice, setActionNotice] = useState('')
+  const [reason, setReason] = useState('')
+  const [opinion, setOpinion] = useState('')
+
+  /**
+   * 公开接口的视图里没有 status —— 那是内部状态，不该对外。
+   * 所以管理面板靠单独一次 `getAdminRelease` 取，别指望从 data 里读。
+   */
+  async function openAdmin() {
+    if (!id) return
+    setAdminOpen(true)
+    setAdminLoading(true)
+    setAdminError(null)
+    setActionNotice('')
+    setReason('')
+    setOpinion('')
+    try {
+      const result = await getAdminRelease(id)
+      setAdminRelease(result.release)
+    } catch (err) {
+      setAdminError('没能读到这个版本的后台信息，可能没有权限。')
+      console.error('[changelog] admin detail failed', err)
+    } finally {
+      setAdminLoading(false)
+    }
+  }
+
+  async function handleAction(key: string) {
+    if (!id) return
+    if (!reason.trim()) {
+      setAdminError('先写一句操作理由，它会进审计')
+      return
+    }
+    setActionBusy(true)
+    setAdminError(null)
+    try {
+      const updated = await transitionAdminRelease(id, key as ChangelogAction, {
+        reason: reason.trim(),
+        ...(opinion.trim() ? { publicComment: opinion.trim() } : {}),
+      })
+      if (updated && (updated as AdminChangelogRelease).status) {
+        setAdminRelease(updated as AdminChangelogRelease)
+      } else {
+        const refreshed = await getAdminRelease(id)
+        setAdminRelease(refreshed.release)
+      }
+      setReason('')
+      setOpinion('')
+      setActionNotice(`已${ACTION_META[key as ChangelogAction]?.label ?? '处理'}`)
+      // 发布/下线会改变公开可见性，详情要重取
+      setReloadKey((value) => value + 1)
+    } catch (err) {
+      const code = (err as { code?: number })?.code
+      const fallback: Record<number, string> = {
+        49310: '当前状态不允许这个动作，刷新一下再试。',
+        49315: '这个版本还没有变更内容，不能发布。',
+        49314: '安全公告缺对外说明，补上才能发布。',
+        42001: '当前账号没有这个权限。',
+      }
+      setAdminError((code && fallback[code]) || '操作失败，请稍后再试。')
+      console.error('[changelog] transition failed', err)
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  const adminActions: TransitionAction[] = adminRelease
+    ? allowedActionsFor(adminRelease.status).map((action) => ({
+        key: action,
+        label: ACTION_META[action].label,
+        tone: ACTION_META[action].danger ? ('danger' as const) : undefined,
+        needOpinion: action === 'reject' || action === 'request-changes',
+      }))
+    : []
 
   useEffect(() => {
     if (id) run(() => getChangelogRelease(id) as Promise<ChangelogReleaseDetail>)
@@ -90,6 +182,19 @@ export function ChangelogDetailPage() {
     <PageLayout variant="public">
       <article className="mx-auto max-w-3xl">
         <BackNav to={ROUTES.CHANGELOG} label="更新日志" />
+
+        {/* 只给 staff 看。公开页面上摆一个点了 403 的按钮，比不摆更糟。 */}
+        {user ? (
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              className="btn-ink-ghost px-3 py-1 text-xs"
+              onClick={() => void openAdmin()}
+            >
+              管理此版本
+            </button>
+          </div>
+        ) : null}
 
         {loading && <LoadingState text="正在加载更新日志" />}
         {!loading && error && (
@@ -197,6 +302,52 @@ export function ChangelogDetailPage() {
           next={next && { to: `${ROUTES.CHANGELOG}/${next.releaseId}`, title: `${next.versionName} ${next.title}` }}
         />
       </article>
+
+      {adminOpen ? (
+        <SideDrawer
+          title="管理这个版本"
+          description={adminRelease ? `${adminRelease.versionName} · ${adminRelease.title}` : '正在读取后台信息'}
+          onClose={() => setAdminOpen(false)}
+        >
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            {adminLoading ? <p className="text-[13px] text-text-muted">正在读取…</p> : null}
+
+            {adminRelease ? (
+              <>
+                <div className="flex items-center gap-2 text-[12.5px] text-text-secondary">
+                  <span className="text-text-muted">当前状态</span>
+                  <span className="chip-ink">{contentStatusLabel(adminRelease.status)}</span>
+                </div>
+
+                <StatusTransitionPanel
+                  statusLabel={contentStatusLabel(adminRelease.status)}
+                  actions={adminActions}
+                  reason={reason}
+                  onReasonChange={setReason}
+                  reasonPlaceholder="这次操作的理由，会进审计"
+                  opinion={opinion}
+                  onOpinionChange={setOpinion}
+                  busy={actionBusy}
+                  error={adminError}
+                  notice={actionNotice || null}
+                  onAction={(key) => void handleAction(key)}
+                  hint="驳回和要求修改要写给作者看的话；其余动作只留内部理由。"
+                />
+
+                {adminActions.length === 0 ? (
+                  <p className="rounded-sm border border-rim/70 px-3 py-2 text-[12.5px] text-text-muted">
+                    这个状态没有可执行的动作。
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+
+            {!adminLoading && !adminRelease && adminError ? (
+              <p className="text-[12.5px] text-oxblood">{adminError}</p>
+            ) : null}
+          </div>
+        </SideDrawer>
+      ) : null}
     </PageLayout>
   )
 }

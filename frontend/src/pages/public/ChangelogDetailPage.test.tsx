@@ -2,7 +2,7 @@
  * 更新日志详情页 —— 验证版本元信息与变更分组都能读出来，空记录落到具体空态。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { ApiError } from '../../types/api'
 
@@ -34,6 +34,41 @@ vi.mock('../../api/modules/public', () => ({
   getChangelogRelease: (id: string) => getChangelogRelease(id),
   getChangelogReleases: (params?: Record<string, unknown>) => getChangelogReleases(params),
 }))
+
+/* 管理侧栏只在 staff 登录后出现 */
+let mockStaff = false
+vi.mock('../../hooks/usePermissions', () => ({
+  usePermissions: () => ({
+    user: mockStaff ? { userId: 'usr_admin', role: 'ADMIN' } : null,
+    canAccessAdmin: mockStaff,
+    hasRole: () => mockStaff,
+    hasCapability: () => false,
+  }),
+}))
+
+const getAdminRelease = vi.fn(async (_id: string): Promise<unknown> => ({
+  release: {
+    releaseId: 'r-1',
+    slug: 'v1-2-0',
+    versionName: 'v1.2.0',
+    title: '十二月版本更新',
+    type: 'SERVER_VERSION',
+    status: 'DRAFT',
+    visibility: 'PUBLIC',
+    impactLevel: 'MEDIUM',
+    groups: [{ type: 'ADDED', items: [{ title: '活动报名' }] }],
+  },
+}))
+const transitionAdminRelease = vi.fn(async (_id: string, _action: string, _payload: unknown) => ({}))
+
+vi.mock('../../api/modules/changelogAdmin', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/modules/changelogAdmin')>()
+  return {
+    ...actual,
+    getAdminRelease: (...args: unknown[]) => getAdminRelease(...(args as [string])),
+    transitionAdminRelease: (...args: unknown[]) => transitionAdminRelease(...(args as [string, string, unknown])),
+  }
+})
 
 import { ChangelogDetailPage } from './ChangelogDetailPage'
 
@@ -85,5 +120,27 @@ describe('更新日志详情页', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('十二月版本更新')
     expect(screen.getByText('活动报名')).toBeTruthy()
     expect(screen.queryByRole('navigation', { name: '相邻内容' })).toBeNull()
+  })
+
+  it('未登录看不到管理入口', async () => {
+    mockStaff = false
+    renderPage()
+    expect(await screen.findByText('十二月版本更新')).toBeTruthy()
+    expect(screen.queryByText('管理此版本')).toBeNull()
+  })
+
+  it('staff 打开侧栏能看到当前状态，且草稿上不出现「发布」', async () => {
+    mockStaff = true
+    renderPage()
+    expect(await screen.findByText('十二月版本更新')).toBeTruthy()
+
+    fireEvent.click(screen.getByText('管理此版本'))
+    await waitFor(() => expect(getAdminRelease).toHaveBeenCalledWith('r-1'))
+
+    // 抽屉里要明确告诉人站在哪一步
+    expect(await screen.findByText('草稿')).toBeTruthy()
+    expect(screen.getByText('提交审核')).toBeTruthy()
+    // 草稿直接发布是后端会拒的动作，界面不该给
+    expect(screen.queryByText('发布')).toBeNull()
   })
 })
