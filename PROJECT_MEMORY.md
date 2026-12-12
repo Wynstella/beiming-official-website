@@ -3042,13 +3042,41 @@ resolver 链（后注册先问），但 `data-ctx-scope` 只包了社区六个�
    断言要用整句，不能用关键词。
 3. **flex 子项要 `min-w-0`**：抽屉滚动区漏了它，窄屏会被内容撑破。
 
-**遗留（重要）**
+### 同日续：changelog 持久化收口（最后一个假持久化模块）
 
-`changelog` 目录只有 `ChangelogModule.java`，**没有 store 类、没有 `load`／`hydrate`**
-—— 是纯内存存储，重启即丢。这是全仓库最后一个还没收口的假持久化模块
-（activity 2026-11-29 收口、calendar 2026-11-30 收口）。前端链路现在能跑通，
-但写进去的数据扛不住一次重启。下一步应当照 exam_sessions 那套「四处齐全」清单补
-load + 迁移列 + 测试，才能真正算完。
+一开始判断「只有 `ChangelogModule.java`、没有 store 类 = 纯内存」，**这个判断只对了一半**：
+`V15__create_changelog_tables.sql` 早就建好了三张表，`ChangelogPostgresPersistence`
+也早就写进去了（`persistWrite → upsertRelease`，带 ON CONFLICT）。缺的只有**读回来**这一层。
+
+实测坐实：建一条草稿 → 库里有 → `docker restart backend` → 接口只剩 seed，那条不见了。
+于是按 guide 的 hydrate 模式补：
+
+- `ChangelogPersistence.loadReleases()`（default 返回空，Noop 不用改）
+- `ChangelogPostgresPersistence.loadReleases()`：SELECT 全量，按 `created_at` 升序
+- `ChangelogStore.hydrate()`：逐字段搬 + 还原 groups 的 record 树 + 推进 `releaseSeq`
+  （不推就会用 `chg-2` 覆盖已有同名 id）
+- `ChangelogController` 构造里调 `hydrateFromDatabase()`，放在构造而不是 `@PostConstruct`
+  ——即便后续 Bean 拿到 controller，内存里也已经是库里的状态
+
+**这条路上踩了三个真 bug，都是「写进去了但读不回来」的变体**
+
+1. **`createRelease` 空指针（500/54900）**：`body.get("summary").toString()`，
+   摘要本来不是必填，不传就 NPE。而校验层也没把 summary 列进必填 ——
+   于是「漏填一个非必填字段」变成了内部错误。修成 `Objects.toString(..., "")`，
+   同时给 title / versionName 补了 400 校验（它们是表里的 NOT NULL，缺了该回 400 不该 500）。
+2. **`fallback` 异常处理器不打日志**：上层只看到 `54900 changelog internal error`，
+   `docker logs` 一片空白，只能靠猜。这是全仓库第四处「哑巴 500」，已补 `log.error` + requestId。
+   补了日志之后第二个 bug 才查得动 —— 顺序很关键，先让错误可见，再修根因。
+3. **时间列格式不匹配**：库里 `timestamptz` 直接 `toString()` 是
+   `2026-12-12 18:55:56.0962`，模块内部统一用 `Instant.parse`，喂进去直接
+   `DateTimeParseException`，整个列表接口 500。hydrate 必须把时间转成 ISO-8601
+   （新增 `isoTime()`，认 OffsetDateTime / Instant / Timestamp 三种，兜底补 T 和 Z）。
+   这和「模板 passScore 读回丢成 0」是同一类错：**数字和时间的列读回要显式转，不能只 toString**。
+
+**验收（按 AGENTS.md 的容器口径）**
+
+建一条 → 查库有 → `docker restart` 两次 → 接口两次都还在 → 清掉测试数据。
+日志 `[changelog] hydrated 1 releases from PostgreSQL` 每次启动都在。
 
 **产物**：`tsc -b` 0 错、build 四步过（`[tokens] OK`）、全量 **81 文件 / 425 用例**
 （基线 79/403，本轮 +2 文件 22 条）、容器与宿主均 `index-OKK6ZWgf.js`。

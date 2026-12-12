@@ -70,6 +70,28 @@ class ChangelogController {
         this.properties = properties;
         this.evidenceRecorder = evidenceRecorder;
         this.persistence = persistence;
+        hydrateFromDatabase();
+    }
+
+    /**
+     * 启动读回。放在构造里而不是 @PostConstruct：
+     * 后续所有 Bean 拿到 controller 时，内存里已经是库里的状态，
+     * 不会出现「刚起来那几秒读到空的」。
+     *
+     * 读失败不让整个服务起不来 —— 退化成内存模式，日志留痕，
+     * 至少服务是活的，能让人上去排查。
+     */
+    private void hydrateFromDatabase() {
+        try {
+            java.util.List<Map<String, Object>> rows = persistence.loadReleases();
+            store.hydrate(rows);
+            if (!rows.isEmpty()) {
+                System.out.println("[changelog] hydrated " + rows.size() + " releases from PostgreSQL");
+            }
+        } catch (Exception exception) {
+            System.err.println("[changelog] hydrate skipped (" + exception.getClass().getSimpleName()
+                    + ": " + exception.getMessage() + ") — running in memory mode");
+        }
     }
 
     @GetMapping("/releases")
@@ -724,6 +746,16 @@ class ChangelogController {
             }
             parseGroups(list);
         }
+        // title / versionName 是表里的 NOT NULL，也是列表的骨架。缺了要给 400，
+        // 别让它掉进 createRelease 变成 500 —— 那种错误用户看不懂，也查不动。
+        if (creating) {
+            for (String field : List.of("title", "versionName")) {
+                String value = text(body, field, null);
+                if (value == null || value.isBlank()) {
+                    throw new ChangelogException(HttpStatus.BAD_REQUEST, 40001, "invalid " + field);
+                }
+            }
+        }
         String securitySummary = text(body, "securityPublicSummary", existing == null ? null : existing.securityPublicSummary);
         if ("SECURITY".equals(type) && (securitySummary == null || securitySummary.isBlank() || containsSensitive(securitySummary))) {
             throw new ChangelogException(HttpStatus.CONFLICT, 49314, "security public summary required");
@@ -1083,6 +1115,161 @@ class ChangelogStore {
         return findRelease(idOrSlug).orElseThrow(() -> new ChangelogException(HttpStatus.NOT_FOUND, 49300, "changelog release not found"));
     }
 
+    /**
+     * 启动时把库里的版本读回内存。
+     *
+     * 写侧本来就是通的，缺的只有这一步 —— 没有它，重启后接口一条都看不到，
+     * 库里却躺着。行的键名是列名（snake_case），不是 adminView 的驼峰，
+     * 所以逐字段搬，别想着复用相反方向的映射。
+     */
+    void hydrate(java.util.List<Map<String, Object>> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return;
+        }
+        for (Map<String, Object> row : rows) {
+            String releaseId = str(row, "release_id");
+            if (releaseId.isBlank()) {
+                continue;
+            }
+            ChangelogReleaseRecord release = new ChangelogReleaseRecord(releaseId,
+                    str(row, "slug"), str(row, "version_name"), str(row, "title"),
+                    str(row, "summary"), str(row, "type"));
+            release.body = str(row, "body");
+            release.status = str(row, "status");
+            release.visibility = str(row, "visibility");
+            release.impactLevel = str(row, "impact_level");
+            release.releasedAt = isoTime(row, "released_at");
+            release.effectiveAt = isoTime(row, "effective_at");
+            release.minecraftVersion = nullIfBlank(str(row, "minecraft_version"));
+            release.groups = hydrateGroups(str(row, "groups"));
+            release.compatibilityNotes = nullIfBlank(str(row, "compatibility_notes"));
+            release.knownIssues = nullIfBlank(str(row, "known_issues"));
+            release.rollbackNotes = nullIfBlank(str(row, "rollback_notes"));
+            release.securityPublicSummary = nullIfBlank(str(row, "security_public_summary"));
+            release.internalNote = nullIfBlank(str(row, "internal_note"));
+            Object bookmarkRaw = row.get("bookmark_count");
+            release.bookmarkCount = bookmarkRaw instanceof Number number ? number.intValue() : 0;
+            release.createdBy = str(row, "created_by");
+            release.updatedBy = str(row, "updated_by");
+            release.reviewedBy = nullIfBlank(str(row, "reviewed_by"));
+            release.reviewComment = nullIfBlank(str(row, "review_comment"));
+            release.createdAt = isoTime(row, "created_at");
+            release.updatedAt = isoTime(row, "updated_at");
+            release.submittedAt = isoTime(row, "submitted_at");
+            release.reviewedAt = isoTime(row, "reviewed_at");
+            release.publishedAt = isoTime(row, "published_at");
+            release.offlineAt = isoTime(row, "offline_at");
+            release.archivedAt = isoTime(row, "archived_at");
+            release.deletedAt = isoTime(row, "deleted_at");
+            release.calendarSyncStatus = str(row, "calendar_sync_status");
+            release.calendarEventId = nullIfBlank(str(row, "calendar_event_id"));
+            release.calendarSyncedAt = isoTime(row, "calendar_synced_at");
+
+            releases.put(releaseId, release);
+            // 新建时 id 取 chg-<seq>，seq 要跳过已有的最大编号，否则会覆盖同名
+            if (releaseId.startsWith("chg-")) {
+                try {
+                    int used = Integer.parseInt(releaseId.substring(4));
+                    releaseSeq.updateAndGet(current -> Math.max(current, used + 1));
+                } catch (NumberFormatException ignored) {
+                    // id 不是这个格式就不参与推进
+                }
+            }
+        }
+    }
+
+    /** groups 在库里是 jsonb 数组，读回来要还原成 record 树。 */
+    @SuppressWarnings("unchecked")
+    private List<ChangelogGroupRecord> hydrateGroups(String json) {
+        if (json == null || json.isBlank() || "[]".equals(json.trim())) {
+            return new ArrayList<>();
+        }
+        try {
+            List<Map<String, Object>> raw = objectMapper.readValue(json, List.class);
+            List<ChangelogGroupRecord> groups = new ArrayList<>();
+            int groupIndex = 0;
+            for (Map<String, Object> groupMap : raw) {
+                List<ChangelogItemRecord> items = new ArrayList<>();
+                Object rawItems = groupMap.get("items");
+                int itemIndex = 0;
+                if (rawItems instanceof List<?> itemList) {
+                    for (Object rawItem : itemList) {
+                        if (!(rawItem instanceof Map<?, ?> item)) {
+                            continue;
+                        }
+                        items.add(new ChangelogItemRecord("citem-" + groupIndex + "-" + itemIndex,
+                                Objects.toString(item.get("title"), ""),
+                                Objects.toString(item.get("description"), ""),
+                                Objects.toString(item.get("severity"), "INFO"),
+                                Objects.toString(item.get("component"), "server"),
+                                !(item.get("publicSafe") instanceof Boolean value) || value,
+                                itemIndex));
+                        itemIndex++;
+                    }
+                }
+                groups.add(new ChangelogGroupRecord("cgroup-" + groupIndex,
+                        Objects.toString(groupMap.get("type"), "ADDED"),
+                        Objects.toString(groupMap.get("title"), null),
+                        Objects.toString(groupMap.get("description"), null),
+                        items, groupIndex));
+                groupIndex++;
+            }
+            return groups;
+        } catch (Exception exception) {
+            // 一行坏数据不该让整个模块起不来：跳过它，日志留痕
+            System.err.println("[changelog] hydrate groups failed: " + exception.getMessage());
+            return new ArrayList<>();
+        }
+    }
+
+    private static String str(Map<String, Object> row, String key) {
+        Object value = row.get(key);
+        return value == null ? "" : value.toString();
+    }
+
+    private static String nullIfBlank(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    /**
+     * 时间列统一转成 ISO-8601。
+     *
+     * 库里 timestamptz 直接 toString 出来是 `2026-12-12 18:55:56.0962`，
+     * 而模块内部统一用 Instant.parse 处理时间 —— 那种格式喂进去直接
+     * DateTimeParseException，整个列表接口 500。这里转成 `...Z` 再交出去。
+     */
+    private static String isoTime(Map<String, Object> row, String key) {
+        Object value = row.get(key);
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof java.time.OffsetDateTime offsetDateTime) {
+            return offsetDateTime.toInstant().toString();
+        }
+        if (value instanceof java.time.Instant instant) {
+            return instant.toString();
+        }
+        if (value instanceof java.sql.Timestamp timestamp) {
+            return timestamp.toInstant().toString();
+        }
+        String text = value.toString().trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        if (text.contains("T")) {
+            return text;
+        }
+        // `2026-12-12 18:55:56.0962` → 补 T 和 Z 再解析；解析不动就原样返回，
+        // 让上层按自己的容错处理，不要在这里抛。
+        try {
+            return java.time.OffsetDateTime
+                    .parse(text.replace(' ', 'T') + "Z", java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+                    .toInstant().toString();
+        } catch (Exception ignored) {
+            return text;
+        }
+    }
+
     boolean slugExists(String slug, String exceptId) {
         return releases.values().stream().anyMatch(release -> release.slug.equals(slug) && !release.releaseId.equals(exceptId));
     }
@@ -1093,8 +1280,13 @@ class ChangelogStore {
 
     synchronized ChangelogReleaseRecord createRelease(Map<String, Object> body, Actor actor) {
         String id = "chg-" + releaseSeq.incrementAndGet();
-        ChangelogReleaseRecord release = new ChangelogReleaseRecord(id, body.get("slug").toString(), body.get("versionName").toString(),
-                body.get("title").toString(), body.get("summary").toString(), body.get("type").toString());
+        // 原来这里直接 body.get("summary").toString() —— 不传摘要就是 NPE → 500（54900）。
+        // 摘要本来就不是必填（列表卡片没摘要也能显示），缺了就该当空串，
+        // 而不是把一个漏填变成内部错误。
+        ChangelogReleaseRecord release = new ChangelogReleaseRecord(id,
+                Objects.toString(body.get("slug"), ""), Objects.toString(body.get("versionName"), ""),
+                Objects.toString(body.get("title"), ""), Objects.toString(body.get("summary"), ""),
+                Objects.toString(body.get("type"), "OTHER"));
         applyReleaseFields(release, body, actor);
         release.status = "DRAFT";
         release.createdBy = actor.userId;
@@ -1489,7 +1681,8 @@ class ChangelogReleaseRecord {
     String offlineAt;
     String archivedAt;
     String deletedAt;
-    final String createdAt = Instant.now().toString();
+    // 不是 final：回读时要用行里的真实创建时间覆盖，否则重启后全部刷成启动时刻
+    String createdAt = Instant.now().toString();
     String updatedAt = createdAt;
 
     ChangelogReleaseRecord(String releaseId, String slug, String versionName, String title, String summary, String type) {
@@ -1896,6 +2089,7 @@ class ChangelogRequestIdFilter extends OncePerRequestFilter {
 
 @RestControllerAdvice(basePackageClasses = ChangelogController.class)
 class ChangelogExceptionHandler {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ChangelogExceptionHandler.class);
     @ExceptionHandler(ChangelogException.class)
     ResponseEntity<Map<String, Object>> api(ChangelogException exception, HttpServletRequest request) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -1908,6 +2102,9 @@ class ChangelogExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> fallback(Exception exception, HttpServletRequest request) {
+        // 这个分支原来不打日志 —— 上层只看到 54900「changelog internal error」，
+        // 日志里一片空白，只能靠猜。补齐 requestId + 堆栈。
+        log.error("changelog 未预期异常 → 54900，requestId={}", request.getAttribute("requestId"), exception);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", 54900);
         body.put("message", "changelog internal error");

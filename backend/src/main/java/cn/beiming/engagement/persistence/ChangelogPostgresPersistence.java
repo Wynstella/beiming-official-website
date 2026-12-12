@@ -75,6 +75,25 @@ public class ChangelogPostgresPersistence implements ChangelogPersistence {
         return counts;
     }
 
+    /**
+     * 读回全部版本。列表要全量重建内存索引，所以不分页。
+     * 按 created_at 升序，配合 ChangelogStore.hydrate 里的 releaseSeq 推进，
+     * 保证新建时不会撞已有的 chg-<n>。
+     */
+    @Override
+    public java.util.List<Map<String, Object>> loadReleases() {
+        return jdbc.queryForList("""
+                SELECT release_id, slug, version_name, title, summary, body, type, status, visibility,
+                       impact_level, released_at, effective_at, minecraft_version, groups,
+                       compatibility_notes, known_issues, rollback_notes, security_public_summary,
+                       internal_note, bookmark_count, created_by, updated_by, reviewed_by, review_comment,
+                       created_at, updated_at, submitted_at, reviewed_at, published_at, offline_at,
+                       archived_at, deleted_at, calendar_sync_status, calendar_event_id, calendar_synced_at
+                FROM changelog_releases
+                ORDER BY created_at ASC
+                """);
+    }
+
     private void persistSnapshot(HttpServletRequest request, String actorUserId, Map<String, Object> snapshot) {
         String type = text(snapshot, "snapshotType");
         if ("RELEASE".equals(type)) {
@@ -138,7 +157,9 @@ public class ChangelogPostgresPersistence implements ChangelogPersistence {
                     deleted_at = EXCLUDED.deleted_at
                 """, UUID.randomUUID(), Objects.toString(release.get("releaseId"), null), Objects.toString(release.get("slug"), null),
                 Objects.toString(release.get("versionName"), null), Objects.toString(release.get("title"), null),
-                Objects.toString(release.get("summary"), null), Objects.toString(release.get("body"), ""),
+                // 表里 summary 是 NOT NULL，但接口允许不传摘要（列表卡片没摘要也能显示）。
+                // 原来这里只有 body 兜了空串，summary 直接 null → 建草稿 500。
+                Objects.toString(release.get("summary"), ""), Objects.toString(release.get("body"), ""),
                 Objects.toString(release.get("type"), null), Objects.toString(release.get("status"), null),
                 Objects.toString(release.get("visibility"), "PUBLIC"), Objects.toString(release.get("impactLevel"), "MEDIUM"),
                 ts(Objects.toString(release.get("releasedAt"), null)), ts(Objects.toString(release.get("effectiveAt"), null)),
