@@ -113,7 +113,7 @@ export function AppShell({ pathname, children }: { pathname: string; children: R
             <button
               type="button"
               aria-label="关闭后台菜单"
-              className="fixed inset-0 z-30 bg-black/50 lg:hidden"
+              className="scrim z-30 lg:hidden"
               onClick={() => setNavOpen(false)}
             />
           )}

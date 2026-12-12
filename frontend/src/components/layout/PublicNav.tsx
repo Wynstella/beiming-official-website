@@ -658,7 +658,7 @@ export function PublicNav({ variant = 'solid', sticky = false }: {
       {drawerOpen && (
         <>
           <div
-            className="lg:hidden fixed inset-0 z-30 bg-black/40"
+            className="scrim z-30 lg:hidden"
             onClick={() => setDrawerOpen(false)}
             aria-hidden="true"
           />

@@ -283,6 +283,97 @@
 
 /* ── 水墨按钮 ── */
 @layer components {
+  /* ── 弹层遮罩（抽屉 / 对话框 / 移动端导航共用） ──────────────────────
+     2026-12-13 花蝉：「左边的黑色半透明区域太丑了」。
+
+     原来是六处各写各的：SideDrawer 用 #12100e/30 + blur 2px，ConfirmDialog
+     用 black/60，AdminContentPage black/50，PostDetailPage black/60，
+     两处移动端导航 black/40~50。同一站点的弹窗，深浅、冷暖、模糊全不一致；
+     更要命的是浅色纸主题下压纯黑，纸上那点暖色被压成脏灰，面板又是硬切边，
+     白板看着像贴纸。
+
+     现在收成一处，按主题分开给值：
+     - 深色主题：墨晕。带青的墨 + 径向渐变（从面板侧往外加深），
+       视线被带向右侧面板，而不是被一堵黑墙挡回来。
+     - 纸色主题：不提暗，只用虚化 + 纸色暗角。观感是「背后那张纸湿了」，
+       而不是「被盖了一块黑布」。
+     blur 统一提到 7–9px：2px 的模糊肉眼分辨不出来，只留下一层灰。
+
+     调深浅只改这里的两个变量，别再去各页面写 bg-black/60。
+  */
+  .scrim {
+    --scrim-tint: rgba(18, 24, 28, 0.44);
+    --scrim-blur: 7px;
+    position: fixed;
+    inset: 0;
+    background:
+      radial-gradient(120% 100% at 82% 40%,
+        rgba(18, 24, 28, 0.10) 0%,
+        var(--scrim-tint) 64%,
+        rgba(18, 24, 28, 0.54) 100%);
+    -webkit-backdrop-filter: blur(var(--scrim-blur)) saturate(0.86);
+    backdrop-filter: blur(var(--scrim-blur)) saturate(0.86);
+    animation: scrim-in 180ms ease-out both;
+  }
+
+  /* 纸色主题：换成一层次稀墨，不是盖黑布。
+     第一版试过「纯虚化不提暗」（纸雾），实测下来面板和纸一个亮度，
+     白板贴在白纸上，浮起感全没了 —— vision 评「更像贴在页面上的浅色卡片」。
+     所以纸色下也要压暗，但压的是带青灰的墨（不是暖黑），饱和度降下来，
+     观感是纸上泼了一层很稀的墨，而不是盖了一块黑布。 */
+  .paper-light .scrim {
+    /* 这一版把 blur 拿掉了。
+       前面试过两版带模糊的：青灰墨 6px、暖褐墨 8px，实测都被评「灰蒙蒙、
+       像盖了一层灰玻璃」—— 因为模糊把背后内容糊成一片均匀的灰，宣纸的
+       质地和暖调全被洗掉了，糊出来的灰本身就显脏。
+       纸本身不糊字。所以这里保留清晰度，只压暗 + 轻微去饱和，
+       背后内容仍然看得出是什么，但明确退到后面。 */
+    background:
+      radial-gradient(125% 105% at 74% 44%,
+        rgba(72, 60, 44, 0.02) 0%,
+        rgba(66, 55, 40, 0.13) 55%,
+        rgba(56, 46, 34, 0.24) 100%);
+    -webkit-backdrop-filter: saturate(0.86);
+    backdrop-filter: saturate(0.86);
+  }
+
+  /* 面板自己的层次：1px 硬线定边界 + 大范围柔影给浮起感。
+     硬切边是上一版最露怯的地方 —— 白板直接贴在灰上，没有厚度。 */
+  .scrim-panel {
+    box-shadow:
+      -1px 0 0 rgba(20, 24, 28, 0.10),
+      -30px 0 64px -22px rgba(20, 24, 28, 0.32),
+      -8px 0 22px -14px rgba(20, 24, 28, 0.18);
+  }
+  .paper-light .scrim-panel {
+    /* 阴影投在已经压暗的背景上几乎看不见，所以真正让面板「浮起来」的
+       是左缘那条 1px 亮线 —— 像纸边被光擦到。 */
+    box-shadow:
+      -1px 0 0 rgba(255, 255, 255, 0.9),
+      -2px 0 0 rgba(150, 138, 112, 0.34),
+      -48px 0 88px -20px rgba(40, 32, 20, 0.50),
+      -14px 0 30px -8px rgba(40, 32, 20, 0.30);
+  }
+
+  /* 对话框（居中那种）：四周都投，方向改成向下更重 */
+  .scrim-panel-center {
+    box-shadow:
+      0 0 0 1px rgba(20, 24, 28, 0.08),
+      0 28px 60px -20px rgba(20, 24, 28, 0.38),
+      0 8px 20px -12px rgba(20, 24, 28, 0.18);
+  }
+  .paper-light .scrim-panel-center {
+    box-shadow:
+      0 0 0 1px rgba(160, 150, 130, 0.30),
+      0 26px 54px -20px rgba(92, 82, 64, 0.26),
+      0 8px 18px -12px rgba(92, 82, 64, 0.12);
+  }
+
+  @keyframes scrim-in {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+  }
+
   /* 按钮骨架（2026-12-07 借 bei yi ui 的 Button 设计重做）
    *
    * 借来的六条：

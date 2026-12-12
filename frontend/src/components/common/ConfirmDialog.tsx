@@ -1,4 +1,5 @@
 /** 确认弹窗 — 后台/运维写操作二次确认 */
+import { PortalLayer } from '../common/PortalLayer'
 import type { RiskLevel } from '../../types/common'
 import { RISK_LABELS } from '../../constants/status'
 
@@ -15,8 +16,10 @@ interface ConfirmDialogProps {
 export function ConfirmDialog({ open, title, message, risk, confirmText = '确认', onConfirm, onCancel }: ConfirmDialogProps) {
   if (!open) return null
 
+  /* 挂 body：内容区有 isolate，留在里面压不住外面的 sticky 导航。 */
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
+    <PortalLayer>
+    <div className="scrim z-50 flex items-center justify-center">
       <div className="panel-ink p-6 max-w-md w-full mx-4">
         <h3 className="font-display text-lg mb-2">{title}</h3>
         {risk && (
@@ -35,5 +38,6 @@ export function ConfirmDialog({ open, title, message, risk, confirmText = '确�
         </div>
       </div>
     </div>
+    </PortalLayer>
   )
 }

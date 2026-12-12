@@ -9,6 +9,7 @@
  * 这类不存在的名字不会报错，只是静默不生成，抽屉会变透明。
  */
 import type { ReactNode } from 'react'
+import { PortalLayer } from './PortalLayer'
 
 interface Props {
   title: string
@@ -20,13 +21,19 @@ interface Props {
 }
 
 export function SideDrawer({ title, description, onClose, widthClass = 'max-w-[560px]', children }: Props) {
+  /*
+   * 走 PortalLayer，不是裸 createPortal —— 两个理由都写在那个组件里：
+   * 不挂 body 会被 AppShell 的 `isolate` 关在里面、压不住 sticky 导航；
+   * 裸挂 body 又会把 `.paper-light` 丢掉、弹窗掉回深色主题。
+   */
   return (
+    <PortalLayer>
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-[#12100e]/30 backdrop-blur-[2px]"
+      className="scrim z-50 flex justify-end"
       onClick={onClose}
     >
       <aside
-        className={`flex h-full w-full ${widthClass} flex-col overflow-hidden bg-surface-elevated border-l border-rim`}
+        className={`scrim-panel flex h-full w-full ${widthClass} flex-col overflow-hidden bg-surface-elevated`}
         onClick={(event) => event.stopPropagation()}
       >
         {/*
@@ -47,5 +54,6 @@ export function SideDrawer({ title, description, onClose, widthClass = 'max-w-[5
         </div>
       </aside>
     </div>
+    </PortalLayer>
   )
 }

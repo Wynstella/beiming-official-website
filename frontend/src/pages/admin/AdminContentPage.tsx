@@ -17,6 +17,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { PortalLayer } from '../../components/common/PortalLayer'
 import type { ReactNode } from 'react'
 import { PageLayout } from '../../components/layout/PageLayout'
 import { LoadingState } from '../../components/feedback/LoadingState'
@@ -730,9 +731,11 @@ export function AdminContentPage() {
         </>
       )}
 
+      {/* 挂 body：内容区带 isolate，留在里面压不住 sticky 导航（2026-12-13）。 */}
       {editorOpen && (
+        <PortalLayer>
         <div
-          className="fixed inset-0 z-40 flex justify-end bg-black/50"
+          className="scrim z-40 flex justify-end"
           role="dialog"
           aria-modal="true"
           aria-label={editing ? '编辑内容' : '新建内容'}
@@ -1046,7 +1049,8 @@ export function AdminContentPage() {
             </div>
           </div>
         </div>
-      )}
+    </PortalLayer>
+  )}
 
       {dialog}
     </PageLayout>
