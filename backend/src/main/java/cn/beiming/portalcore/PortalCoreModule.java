@@ -214,7 +214,7 @@ class PortalCoreRegistry {
 
     private final List<PortalCoreModuleRegistration> modules = List.of(
             // routes 41 → 42：ee59f3d 加了 GET /api/v1/guides/admin/feedback（后台反馈列表）。
-            new PortalCoreModuleRegistration("GUIDE", "guide", "/api/v1/guides", "backend/guide-service", 8127, 42,
+            new PortalCoreModuleRegistration("GUIDE", "guide", "/api/v1/guides", "backend/guide-service", 8127, 46,
                     "docs/api-reference.md", ".local-docs/tests-guide.md", "RETIRED_NO_MAVEN_ENTRY",
                     List.of("REAL_PERSISTENCE_NOT_CONNECTED", "REAL_FULLTEXT_SEARCH_NOT_CONNECTED")),
             new PortalCoreModuleRegistration("MATERIAL", "material", "/api/v1/materials", "backend/material-service", 8126, 33,

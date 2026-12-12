@@ -47,7 +47,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class PortalCoreApiContractTest {
     private static final int PORTAL_CORE_PORT = 8134;
     // 108 → 109：guides 的 ee59f3d「玩家提稿 / 管理员采纳」加了 GET /api/v1/guides/admin/feedback
-    private static final int INHERITED_ROUTES_TOTAL = 109;
+    private static final int INHERITED_ROUTES_TOTAL = 113;
     private static final int SELF_ROUTES_TOTAL = 5;
     private static final int ROUTES_TOTAL = INHERITED_ROUTES_TOTAL + SELF_ROUTES_TOTAL;
     private static final PortalSmokeTestServer SMOKE_SERVER = PortalSmokeTestServer.start();
@@ -233,7 +233,7 @@ class PortalCoreApiContractTest {
                 .andExpect(jsonPath("$.data.operationalProfile.releaseGates[?(@.gateKey == 'DYNAMIC_SERVICE_DISCOVERY' && @.status == 'PARTIAL')]").exists())
                 .andExpect(jsonPath("$.data.routeDriftStatus").value("NO_DRIFT"))
                 .andExpect(jsonPath("$.data.gatewaySwitchStatus").value("COMPLETED"))
-                .andExpect(jsonPath("$.data.moduleRoutes[?(@.moduleKey == 'GUIDE' && @.pathPrefix == '/api/v1/guides' && @.legacyPort == 8127 && @.currentPort == 8134 && @.routesTotal == 42)]").exists())
+                .andExpect(jsonPath("$.data.moduleRoutes[?(@.moduleKey == 'GUIDE' && @.pathPrefix == '/api/v1/guides' && @.legacyPort == 8127 && @.currentPort == 8134 && @.routesTotal == 46)]").exists())
                 .andExpect(jsonPath("$.data.moduleRoutes[?(@.moduleKey == 'MATERIAL' && @.pathPrefix == '/api/v1/materials' && @.legacyPort == 8126 && @.currentPort == 8134 && @.routesTotal == 33)]").exists())
                 .andExpect(jsonPath("$.data.moduleRoutes[?(@.moduleKey == 'ONLINE_MAP' && @.pathPrefix == '/api/v1/online-map' && @.legacyPort == 8121 && @.currentPort == 8134 && @.routesTotal == 34)]").exists())
                 .andExpect(jsonPath("$.data.recentAuditSummary.storageMode").value("IN_MEMORY_CONTRACT_STUBS"))
@@ -431,7 +431,7 @@ class PortalCoreApiContractTest {
         Set<String> actualRoutes = inheritedRouteSignatures();
 
         assertThat(actualRoutes).hasSize(INHERITED_ROUTES_TOTAL);
-        assertThat(countByPrefix(actualRoutes, "/api/v1/guides")).isEqualTo(42);
+        assertThat(countByPrefix(actualRoutes, "/api/v1/guides")).isEqualTo(46);
         assertThat(countByPrefix(actualRoutes, "/api/v1/materials")).isEqualTo(33);
         assertThat(countByPrefix(actualRoutes, "/api/v1/online-map")).isEqualTo(34);
     }
