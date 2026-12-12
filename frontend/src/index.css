@@ -355,6 +355,186 @@
       -14px 0 30px -8px rgba(40, 32, 20, 0.30);
   }
 
+  /* ── 卷轴式弹层（花蝉 2026-12-13 定：卷轴 + 一点叠纸 + 宣纸质感） ──────
+     结构：上下各一根木杆，纸面夹在中间；左侧露出 6px 的第二张纸（叠纸），
+     让人读成「从一叠纸里抽出这一卷」，而不是一块白色面板贴在页面上。
+
+     纸面不是纯白。站里宣纸三档只在 rice 定义一次：
+       rice-50 #F8F7F3 纸白 / rice-100 #EFEBE2 宣纸底 / rice-200 #E2DCD0 页底
+     2026-12-10 花蝉原话「可以保持一点黄色，要宣纸的白」—— 所以这里取
+     rice-50 打底、极淡地叠一层 rice-100，再压帘纹和纤维颗粒。
+     纯白会把宣纸刷成打印纸，这坑踩过一次了。
+  */
+  .bm-scroll {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    height: 100%;
+    padding: 26px 0;
+  }
+
+  /* 木杆：上细下粗，右端一颗轴头。颜色是暖褐，和纸同一族，不用纯黑。 */
+  .bm-scroll-rod {
+    position: relative;
+    flex: none;
+    width: 100%;
+    /* 三段叠出圆柱：顶面受光带、中段本体、底缘暗带。
+       单靠一个 linear-gradient 出来的是一条扁色带，读不出「一根杆」。 */
+    background:
+      linear-gradient(180deg,
+        rgba(255, 242, 216, 0.40) 0%,
+        rgba(255, 242, 216, 0.06) 22%,
+        rgba(0, 0, 0, 0) 46%),
+      linear-gradient(180deg,
+        #7C6551 0%, #5E4A36 26%, #46352C 48%, #3A2C1F 70%, #251A11 100%);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 246, 226, 0.55),
+      inset 0 -2px 3px rgba(0, 0, 0, 0.42),
+      /* 杆压在纸上的接触影 —— 没有这一道，杆和纸是两张贴纸叠在一起 */
+      0 3px 7px -2px rgba(28, 20, 12, 0.55);
+  }
+  .bm-scroll-rod.top {
+    height: 18px;
+    border-radius: 3px 3px 0 0;
+  }
+  .bm-scroll-rod.bot {
+    height: 22px;
+    border-radius: 0 0 3px 3px;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 246, 226, 0.42),
+      inset 0 -3px 5px rgba(0, 0, 0, 0.48),
+      0 -3px 7px -2px rgba(28, 20, 12, 0.42),
+      0 5px 12px -4px rgba(28, 20, 12, 0.40);
+  }
+  /* 轴头 */
+  .bm-scroll-rod::after {
+    content: '';
+    position: absolute;
+    right: -5px;
+    top: 50%;
+    width: 9px;
+    height: 9px;
+    margin-top: -4.5px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 34% 32%, #A08A6B, #4A3A2A 62%, #241A12);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  }
+  .bm-scroll-rod.bot::after {
+    width: 11px;
+    height: 11px;
+    margin-top: -5.5px;
+  }
+
+  /* 纸面：宣纸质感 */
+  .bm-scroll-paper {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    overflow: hidden;
+    /* 深色主题先给一个中性底；纸色主题在下面覆盖成宣纸 */
+    background-color: var(--color-surface-elevated);
+    box-shadow:
+      -1px 0 0 rgba(255, 255, 255, 0.9),
+      -2px 0 0 rgba(150, 138, 112, 0.32),
+      -52px 0 96px -26px rgba(40, 32, 20, 0.42),
+      -16px 0 34px -10px rgba(40, 32, 20, 0.22);
+  }
+  /* 颗粒：极淡的噪声，压在最上面一层，读作「纸有纤维」而不是「图有噪点」 */
+  .bm-scroll-paper::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.42;
+    mix-blend-mode: multiply;
+    /* 纤维：baseFrequency 横向压到 0.02、纵向 0.9 —— 这样噪声被拉成
+       横向的长丝，像纸浆纤维；两组都等频就是「雪花点」，读作数字噪点。 */
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.012 1.1' numOctaves='3' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='220' height='220' filter='url(%23n)' opacity='0.34'/></svg>");
+  }
+
+  /* 卷轴里的输入框：纸上的压痕，不是贴上去的白方块。
+     2026-12-13 截图复核：「右侧弹窗背景太白了，像打印白纸贴在宣纸上」——
+     根因就是表单控件是纯白底，把纸纹整块盖住了。
+     改成半透明底 + 淡墨边 + 极浅内阴影，纸的纹理能从下面透出来。
+     只作用在 .bm-scroll-paper 内部，不动全站表单。 */
+  .paper-light .bm-scroll-paper input:not([type='checkbox']):not([type='radio']):not([type='file']),
+  .paper-light .bm-scroll-paper textarea,
+  .paper-light .bm-scroll-paper select {
+    background-color: rgba(255, 253, 247, 0.55);
+    border-color: rgba(146, 132, 106, 0.26);
+    box-shadow: inset 0 1px 2px rgba(80, 66, 44, 0.07);
+  }
+  .paper-light .bm-scroll-paper input:focus,
+  .paper-light .bm-scroll-paper textarea:focus,
+  .paper-light .bm-scroll-paper select:focus {
+    background-color: rgba(255, 253, 247, 0.78);
+  }
+
+  /* 叠纸：左侧露出的第二张 */
+  .bm-scroll-stack {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -11px;
+    width: 11px;
+    pointer-events: none;
+    background: linear-gradient(90deg,
+      #D6CDBA 0%, #E4DCC8 30%, #F2EDE1 70%, #FAF7EF 100%);
+    /* 关键不是这条带子本身，是它投在下面那张纸上的影子 ——
+       6px 那版只有一条浅色边，读成描边。 */
+    box-shadow:
+      inset 1px 0 0 rgba(255, 255, 255, 0.55),
+      -2px 0 2px -1px rgba(60, 50, 34, 0.22),
+      -5px 0 10px -4px rgba(60, 50, 34, 0.20);
+  }
+  .bm-scroll-stack::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -4px;
+    width: 4px;
+    background: linear-gradient(90deg, #D3CBB8, #E3DCCB);
+    opacity: 0.9;
+  }
+
+  /* 纸色主题：宣纸。四层背景 ——
+     帘纹（横）+ 纤维（竖）+ 一团亮云 + 一团暗云。
+     帘纹是抄纸时竹帘留下的平行细线，是宣纸最容易被认出来的特征；
+     云斑让纸不匀，纯色的纸看着像塑料。 */
+  .paper-light .bm-scroll-paper {
+    background-color: var(--color-rice-50);
+    /* ⚠ 帘纹只有**单向**的。
+       上一版横竖各画一组，结果在屏幕上读成方格纸 —— 宣纸的帘纹是抄纸时
+       竹帘留下的单向平行细线，加一组竖纹就不是宣纸了，是笔记本。
+       所以这里只留 0deg 一组，间距 4px、浓度 0.04；
+       纸的「不匀」交给下面三团不规则的云斑，不用规则纹理去凑。 */
+    background-image:
+      repeating-linear-gradient(0deg,
+        rgba(146, 132, 106, 0.042) 0 1px, transparent 1px 4px),
+      /* 云絮：纸浆沉积不匀的地方，亮暗各几团、大小位置都不对称。
+         宣纸最抓眼的不是纹路，是「这张纸厚薄不一样」。 */
+      radial-gradient(58% 42% at 74% 12%, rgba(255, 254, 249, 0.95) 0%, rgba(255, 254, 249, 0) 62%),
+      radial-gradient(46% 38% at 22% 34%, color-mix(in srgb, var(--color-rice-100) 62%, transparent) 0%, transparent 64%),
+      radial-gradient(64% 46% at 88% 66%, color-mix(in srgb, var(--color-rice-100) 48%, transparent) 0%, transparent 66%),
+      radial-gradient(40% 32% at 38% 88%, rgba(255, 254, 249, 0.80) 0%, rgba(255, 254, 249, 0) 60%),
+      radial-gradient(52% 44% at 8% 74%, color-mix(in srgb, var(--color-rice-200) 30%, transparent) 0%, transparent 62%),
+      radial-gradient(34% 26% at 62% 52%, color-mix(in srgb, var(--color-rice-200) 22%, transparent) 0%, transparent 58%);
+    /* 纸边略暗：真实纸的四周比中心暗一点点，直角才不像 div */
+    box-shadow:
+      inset 0 0 70px rgba(176, 162, 138, 0.13),
+      -1px 0 0 rgba(255, 255, 255, 0.9),
+      -2px 0 0 rgba(150, 138, 112, 0.32),
+      -44px 0 80px -22px rgba(40, 32, 20, 0.46),
+      -12px 0 26px -8px rgba(40, 32, 20, 0.26);
+  }
+
+  /* 深色主题：木杆和纸都换成墨底那一套，别把宣纸硬塞进暗色页 */
+  .bm-scroll-paper:not(.paper-light .bm-scroll-paper) {
+    /* no-op，占位便于以后分主题 */
+  }
+
   /* 对话框（居中那种）：四周都投，方向改成向下更重 */
   .scrim-panel-center {
     box-shadow:

@@ -28,31 +28,38 @@ export function SideDrawer({ title, description, onClose, widthClass = 'max-w-[5
    */
   return (
     <PortalLayer>
-    <div
-      className="scrim z-50 flex justify-end"
-      onClick={onClose}
-    >
-      <aside
-        className={`scrim-panel flex h-full w-full ${widthClass} flex-col overflow-hidden bg-surface-elevated`}
+    <div className="scrim z-50 flex justify-end" onClick={onClose}>
+      {/*
+        卷轴结构（花蝉 2026-12-13 定）：上下各一根木杆，纸面夹在中间，
+        左侧露出 6px 的第二张纸。读作「从一叠纸里抽出这一卷」，
+        而不是一块面板贴在页面上。样式全在 index.css 的 .bm-scroll-*。
+      */}
+      <div
+        className={`bm-scroll w-full ${widthClass}`}
         onClick={(event) => event.stopPropagation()}
       >
-        {/*
-          标题钉住、只有正文滚。整块 aside 一起滚的时候，滚到一半标题就飞走了，
-          手指/滚轮没有参照物，这就是之前「上下滚动不顺畅」的来源。
-        */}
-        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-rim/60 px-5 pt-5 pb-3">
-          <div>
-            <h2 className="font-display text-lg text-text-primary">{title}</h2>
-            {description ? <p className="text-[11.5px] text-text-muted mt-1">{description}</p> : null}
+        <i className="bm-scroll-rod top" aria-hidden="true" />
+        <aside className="bm-scroll-paper flex flex-col">
+          <span className="bm-scroll-stack" aria-hidden="true" />
+          {/*
+            标题钉住、只有正文滚。整块一起滚的时候，滚到一半标题就飞走了，
+            手指/滚轮没有参照物，这就是之前「上下滚动不顺畅」的来源。
+          */}
+          <header className="relative flex shrink-0 items-start justify-between gap-3 border-b border-rim/60 px-5 pt-5 pb-3">
+            <div>
+              <h2 className="font-display text-lg text-text-primary">{title}</h2>
+              {description ? <p className="text-[11.5px] text-text-muted mt-1">{description}</p> : null}
+            </div>
+            <button type="button" className="btn-ink-ghost text-sm" onClick={onClose}>
+              关闭
+            </button>
+          </header>
+          <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 pb-12">
+            {children}
           </div>
-          <button type="button" className="btn-ink-ghost text-sm" onClick={onClose}>
-            关闭
-          </button>
-        </header>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 pb-12">
-          {children}
-        </div>
-      </aside>
+        </aside>
+        <i className="bm-scroll-rod bot" aria-hidden="true" />
+      </div>
     </div>
     </PortalLayer>
   )

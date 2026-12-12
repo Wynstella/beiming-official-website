@@ -158,15 +158,6 @@ export function ContentEditorDrawer({
           )}
         </div>
 
-        <button
-          type="button"
-          disabled={busy}
-          className="btn-ink w-full px-3 py-1.5 text-[13px] disabled:opacity-40"
-          onClick={() => onSave({ title: formTitle, summary, body, reason, categoryId })}
-        >
-          {saveLabel}
-        </button>
-
         {showTransitions && (
           <StatusTransitionPanel
             statusLabel={contentStatusLabel(status)}
@@ -199,7 +190,29 @@ export function ContentEditorDrawer({
                 placeholder="为什么新建这条内容，会进审计"
               />
             </label>
+            {/* 按钮排在理由框后面：理由必填，放在提交按钮下方必有一次「点了没反应」。 */}
+            <button
+              type="button"
+              disabled={busy}
+              className="btn-ink w-full px-3 py-1.5 text-[13px] disabled:opacity-40"
+              onClick={() => onSave({ title: formTitle, summary, body, reason, categoryId })}
+            >
+              {saveLabel}
+            </button>
           </>
+        )}
+
+        {/* 走状态流转时（showTransitions），保存正文的按钮单独放回顶部 —— 那种场景下
+            理由框在 StatusTransitionPanel 里，和流转动作挨在一起才对。 */}
+        {showTransitions && (
+          <button
+            type="button"
+            disabled={busy}
+            className="btn-ink w-full px-3 py-1.5 text-[13px] disabled:opacity-40"
+            onClick={() => onSave({ title: formTitle, summary, body, reason, categoryId })}
+          >
+            {saveLabel}
+          </button>
         )}
       </div>
     </SideDrawer>

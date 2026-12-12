@@ -741,10 +741,11 @@ export function AdminContentPage() {
           aria-label={editing ? '编辑内容' : '新建内容'}
           onClick={closeEditor}
         >
-          <div
-            className="panel-ink flex h-full w-full max-w-4xl flex-col overflow-hidden rounded-none"
-            onClick={(event) => event.stopPropagation()}
-          >
+          {/* 卷轴结构，与 SideDrawer 同一套（2026-12-13） */}
+          <div className="bm-scroll w-full max-w-4xl" onClick={(event) => event.stopPropagation()}>
+            <i className="bm-scroll-rod top" aria-hidden="true" />
+            <div className="bm-scroll-paper flex flex-col">
+              <span className="bm-scroll-stack" aria-hidden="true" />
             <div className="flex items-start justify-between gap-3 border-b border-rim px-6 py-4">
               <div>
                 <h2 className="font-display text-lg text-text-primary">{editing ? '编辑内容' : '新建内容'}</h2>
@@ -1047,6 +1048,8 @@ export function AdminContentPage() {
                 )}
               </div>
             </div>
+            </div>
+            <i className="bm-scroll-rod bot" aria-hidden="true" />
           </div>
         </div>
     </PortalLayer>
