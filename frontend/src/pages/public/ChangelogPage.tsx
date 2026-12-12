@@ -19,6 +19,12 @@ import type { ChangelogSummary } from '../../types/domain'
 import type { PageResult } from '../../types/api'
 import { leadSentence } from '../../lib/leadText'
 import { RevealOnScroll } from '../../lib/scrollMotion'
+import { Plus } from 'lucide-react'
+import { ReleaseEditorDrawer, type ReleaseEditorPayload } from '../../components/changelog/ReleaseEditorDrawer'
+import { usePageMenu } from '../../hooks/usePageMenu'
+import { usePermissions } from '../../hooks/usePermissions'
+import type { MenuItem } from '../../components/context-menu/StationMenu'
+import { createAdminRelease } from '../../api/modules/changelogAdmin'
 
 const PAGE_SIZE = 12
 
@@ -27,6 +33,55 @@ export function ChangelogPage() {
   const [type, setType] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
   const { data, loading, error, run } = useRequest<PageResult<ChangelogSummary>>()
+  const { user } = usePermissions()
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [notice, setNotice] = useState('')
+
+  /**
+   * 右键空白处和标题栏那个按钮共用一份定义 —— 只写一次，
+   * 不会出现「右键有、按钮没有」或者反过来。
+   * 能登录的人就能建草稿，发布要过审核，所以不按 ADMIN 卡。
+   */
+  const pageMenu: MenuItem[] = user
+    ? [
+        {
+          kind: 'item',
+          label: '新建更新日志',
+          icon: <Plus size={13} />,
+          onSelect: () => {
+            setSaveError(null)
+            setEditorOpen(true)
+          },
+        },
+      ]
+    : []
+  usePageMenu(pageMenu)
+
+  async function handleCreate(payload: ReleaseEditorPayload) {
+    setSaving(true)
+    setSaveError(null)
+    try {
+      await createAdminRelease(payload)
+      setEditorOpen(false)
+      setNotice(`已创建草稿 ${payload.versionName}，提交审核后才会公开。`)
+      setReloadKey((key) => key + 1)
+    } catch (err) {
+      // 英文错误码对用户没意义，换成人话；原文留控制台给排查
+      const code = (err as { code?: number })?.code
+      const fallback: Record<number, string> = {
+        49311: '这个 slug 或版本号已经有人用了，换一个。',
+        49315: '至少要有一组变更，且每组都要有条目。',
+        49314: '安全公告必须写一句对外说明。',
+        42001: '当前账号没有建版本的权限。',
+      }
+      setSaveError((code && fallback[code]) || '创建失败，请稍后再试。')
+      console.error('[changelog] create failed', err)
+    } finally {
+      setSaving(false)
+    }
+  }
 
   useEffect(() => {
     run(() => getChangelogReleases({ page, pageSize, type: type || undefined }))
@@ -52,6 +107,24 @@ export function ChangelogPage() {
             服务端、插件、规则与资源包的变更记录，按发布时间倒序排列。
           </p>
           <InkStroke className="mt-5" />
+          {user ? (
+            <button
+              type="button"
+              className="btn-ink-ghost mt-4 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+              onClick={() => {
+                setSaveError(null)
+                setEditorOpen(true)
+              }}
+            >
+              <Plus size={13} />
+              新建更新日志
+            </button>
+          ) : null}
+          {notice ? (
+            <p className="mt-3 rounded-sm border border-ink-700/25 bg-ochre/[0.06] px-3 py-2 text-[12.5px] text-text-secondary">
+              {notice}
+            </p>
+          ) : null}
         </header>
 
         <div role="group" aria-label="按发布类型筛选" className="mb-6 flex flex-wrap gap-2">
@@ -139,6 +212,15 @@ export function ChangelogPage() {
           </p>
         )}
       </div>
+
+      {editorOpen ? (
+        <ReleaseEditorDrawer
+          onClose={() => setEditorOpen(false)}
+          onSubmit={handleCreate}
+          busy={saving}
+          error={saveError}
+        />
+      ) : null}
     </PageLayout>
   )
 }

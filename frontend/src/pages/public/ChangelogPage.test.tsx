@@ -29,6 +29,24 @@ vi.mock('../../api/modules/public', () => ({
   getChangelogReleases: (params?: Record<string, unknown>) => getChangelogReleases(params),
 }))
 
+/* 新建入口只在登录后出现，这里让 user 可控；右键菜单在 jsdom 里没有意义，直接空实现 */
+let mockUser: { userId: string; role: string } | null = null
+vi.mock('../../hooks/usePermissions', () => ({
+  usePermissions: () => ({
+    user: mockUser,
+    canAccessAdmin: false,
+    hasRole: () => false,
+    hasCapability: () => false,
+  }),
+}))
+vi.mock('../../hooks/usePageMenu', () => ({ usePageMenu: () => {} }))
+
+const createAdminRelease = vi.fn()
+vi.mock('../../api/modules/changelogAdmin', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/modules/changelogAdmin')>()
+  return { ...actual, createAdminRelease: (...args: unknown[]) => createAdminRelease(...args) }
+})
+
 import { ChangelogPage } from './ChangelogPage'
 
 function renderPage() {
@@ -76,6 +94,41 @@ describe('更新日志页', () => {
     fireEvent.click(screen.getByRole('button', { name: '下一页' }))
     await waitFor(() => expect(screen.getByText('2 / 3')).toBeTruthy())
     expect(getChangelogReleases).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, pageSize: 12 }))
+  })
+
+  it('未登录时不给新建入口 —— 没账号的人点进去只能看到 403', async () => {
+    mockUser = null
+    renderPage()
+    expect(await screen.findByText('十二月版本更新')).toBeTruthy()
+    expect(screen.queryByText('新建更新日志')).toBeNull()
+  })
+
+  it('登录后点新建打开抽屉，提交成功刷新列表并提示草稿状态', async () => {
+    mockUser = { userId: 'usr_1', role: 'USER' }
+    createAdminRelease.mockResolvedValue({ releaseId: 'r-new', status: 'DRAFT' })
+    renderPage()
+
+    const entry = await screen.findByText('新建更新日志')
+    fireEvent.click(entry)
+
+    // 抽屉里的必填项与后端字段对齐
+    fireEvent.change(screen.getByPlaceholderText('v1-8-0'), { target: { value: 'v1-9-0' } })
+    fireEvent.change(screen.getByPlaceholderText('v1.8.0'), { target: { value: 'v1.9.0' } })
+    fireEvent.change(screen.getByLabelText('版本标题'), { target: { value: '冬季更新' } })
+    fireEvent.change(screen.getByLabelText('条目 1'), { target: { value: '新增雪原地图' } })
+    fireEvent.change(screen.getByPlaceholderText('为什么建这个版本，会进审计'), {
+      target: { value: '冬季内容上线' },
+    })
+    fireEvent.click(screen.getByText('创建草稿'))
+
+    await waitFor(() => expect(createAdminRelease).toHaveBeenCalledTimes(1))
+    const payload = createAdminRelease.mock.calls[0][0] as Record<string, unknown>
+    expect(payload.slug).toBe('v1-9-0')
+    expect(payload.title).toBe('冬季更新')
+
+    // 关抽屉 + 说清「还是草稿，没公开」，别让人以为已经上线了
+    await waitFor(() => expect(screen.queryByLabelText('版本标题')).toBeNull())
+    expect(screen.getByText(/已创建草稿 v1\.9\.0/)).toBeTruthy()
   })
 
   it('页码超出范围（总数不为 0 但当前页为空）不说「暂无记录」', async () => {
