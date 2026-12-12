@@ -1420,6 +1420,16 @@ class GuideStore {
         guide.maintainer = maintainer(actor);
         // 用户投稿要看「这条是不是我写的」，必须落作者；原来只有快照还原路径会写 createdBy
         guide.createdBy = actor.id();
+        guide.updatedBy = actor.id();
+        /*
+         * 时间戳必须显式落，不能吃类字段的默认值（2026-12-13 抓到的 bug）：
+         * GuideArticle 的 createdAt / updatedAt 默认是硬编码的 2026-05-20 / 2026-05-30，
+         * 那是给种子数据准备的。articleFromBody 从没设过这两个字段，于是用户新建的
+         * 每一条投稿在「我的投稿」里都显示成 5 月 —— 12-03 把 now() 换成真时间时
+         * 只修了时钟，没修这批字段默认值，所以这条一直漏着。
+         */
+        guide.createdAt = now();
+        guide.updatedAt = now();
         return guide;
     }
 

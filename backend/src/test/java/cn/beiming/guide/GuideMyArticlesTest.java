@@ -12,6 +12,8 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -73,6 +75,24 @@ class GuideMyArticlesTest {
             if (guideId.equals(item.path("guideId").asText())) found = true;
         }
         assertThat(found).as("稿件应该出现在作者自己的投稿列表里").isTrue();
+    }
+
+    @Test
+    @DisplayName("新建草稿的时间戳是当下，不能吃 seed 的常量时间")
+    void createdDraftCarriesRealTimestamps() throws Exception {
+        JsonNode created = create("user-token", "timestamp-check-1");
+        String createdAt = created.path("data").path("createdAt").asText();
+        String updatedAt = created.path("data").path("updatedAt").asText();
+
+        // GuideArticle 的字段默认值是 2026-05-20 / 2026-05-30（给种子用的）。
+        // articleFromBody 一度没显式设时间，于是每条新投稿在「我的投稿」里都显示成 5 月。
+        assertThat(createdAt).as("createdAt 不能是种子默认值").isNotEqualTo("2026-05-20T00:00:00Z");
+        assertThat(updatedAt).as("updatedAt 不能是种子默认值").isNotEqualTo("2026-05-30T00:00:00Z");
+
+        // 用「离现在不到 1 小时」兜住，不写死日期，免得测试跟着日历过期
+        Instant stamp = Instant.parse(createdAt);
+        assertThat(Duration.between(stamp, Instant.now()).abs().toMinutes())
+                .as("createdAt 应该是刚才这一刻").isLessThan(60);
     }
 
     @Test
