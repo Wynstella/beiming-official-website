@@ -3150,3 +3150,46 @@ resolver 链（后注册先问），但 `data-ctx-scope` 只包了社区六个�
 **验收**：后端 `GuideMyArticlesTest` 5 条全绿；容器重建 healthy 后实测新稿
 `createdAt = 2026-12-12T20:44:25Z`（即北京时间 12-13 04:44）；入口宽度仍是 0.382、
 top 仍与导航底边对齐；自测数据全部清理，`/me/articles` 只剩原有那条。
+
+## 2026-12-13 凌晨（续二）：我的报名闭环 + 发现「假时间」的检测盲区
+
+报名是会留下后果的动作（名额、签到、缺席），但报完就无处可查 —— 详情页点完
+「立即报名」，过两天完全不记得报过哪几场。后端 `/activity/me/registrations`
+一直通着，缺的只是入口。这轮补齐。
+
+**后端（先文档 → 再测试 → 再实现）**
+- `GET /me/registrations` 每条在报名字段之外补活动摘要：`activityTitle` /
+  `activityStartAt` / `activityEndAt` / `activityLocationText` / `activityStatus`。
+  原来只有 `activityId`，用户看列表等于看一串 ID。
+- 补在响应里而不是让前端按 id 逐条拉详情 —— 避免 N+1，和日历「相邻活动由后端算」
+  同一个取舍。
+- 活动进入 `DELETED` 之后**仍返回摘要**（状态由 `activityStatus` 体现），不给 null。
+  测试第一版我按「删了就 null」写，跑出来发现对象还在，随即改了口径：用户需要看到
+  「我报的那一场被取消了」，一条没名字的空记录比 null 更难受。
+- 新增 2 条用例（摘要字段 / 删除后记录仍在），`ActivityEngagementCoreBehaviorContractTest`
+  16 条全绿。踩到一处：删除活动要 `confirmText: "DELETE_ACTIVITY_EVENT"`，缺了回 403/42003。
+
+**前端**
+- `components/activity/MyRegistrationsDrawer.tsx`：列表带活动标题、开始时间、地点、
+  报名状态（已确认 / 候补第 N 位 / 已取消）。只有活动还没进入 RUNNING 才给「取消报名」，
+  后端那时会回 49613，索性不让人点。空态给一个可点的「去看看活动」。
+- 活动页 `/activities` 头部加入口（登录即可见）。
+- **修了一个坏封装**：`cancelRegistration` 原来是无 body 的 POST，而后端要求
+  `reason` + `idempotencyKey`，一发就 400/40001 —— 和内容模块那批「无 body PATCH」
+  同一个坑。补上 body。
+
+**顺带查明的一件事：假时间的检测盲区**
+12-03 那轮「全仓固定时钟收口」grep 的是 `static final String NOW = "20..."`，
+抓不到**类字段声明处**的默认值（`String createdAt = "2026-05-20T00:00:00Z";`）。
+今天这个 5 月时间戳 bug 就长在这个盲区里。按新写法复扫主代码，还剩 6 处：
+- `GuideModule` 4 处（visibleFrom / visibleUntil / verifiedAt / expiresAt）——
+  `articleFromBody` 已逐一显式赋值，新建不受影响，只有快照回退会吃到；
+- `ActivityModule` / `CalendarModule` 的 startAt / endAt —— 活动必填、日历有前端校验，
+  属死代码；
+- `CloudreveSyncServiceApplication` 的 `expiresAt = 2026-12-31` —— 全仓没有任何赋值点，
+  每条分享都显示这个日期，是假展示；目前没有过期判断，所以还不是定时炸弹，
+  但一旦加上判断，元旦后全部判过期。
+后三处本轮未动（云盘不在本轮范围），已记在这里等排期。
+
+**验收**：前端 10 条抽屉用例全绿、`tsc -b` 0 错、`npm run build` 通过；后端 16 条全绿；
+容器重建后 `/activities` 实测抽屉宽度 0.382、top 与导航底边对齐 73px、空态文案正常。
