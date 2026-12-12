@@ -204,7 +204,15 @@ export async function createMyGuide(payload: CreateGuidePayload) {
 
 export async function patchMyGuide(
   guideId: string,
-  payload: { title?: string; summary?: string; body?: string; categoryId?: string; reason: string },
+  payload: {
+    title?: string
+    summary?: string
+    body?: string
+    categoryId?: string
+    /** 后端的 copyGuideFields 认 type，之前前端把它限死了，编辑时改不了类型 */
+    type?: string
+    reason: string
+  },
 ) {
   return patch<AdminGuideArticle>(ep.guide.myArticle(guideId), payload)
 }

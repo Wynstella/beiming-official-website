@@ -11,22 +11,43 @@ import { useEffect, useRef, useState } from 'react'
 import { SideDrawer } from '../common/SideDrawer'
 import { MarkdownToolbar } from '../content/MarkdownToolbar'
 import { GUIDE_TYPE_OPTIONS } from './guideTypes'
-import { createMyGuide, submitMyGuide } from '../../api/modules/guideAdmin'
+import { createMyGuide, patchMyGuide, submitMyGuide } from '../../api/modules/guideAdmin'
 import { getGuideCategories } from '../../api/modules/public'
+
+/**
+ * 可编辑的投稿。字段名跟 `/guides/me/articles` 的返回对齐
+ * （那个端点用 adminView，所以带 status / body / categoryId）。
+ */
+export interface EditableGuide {
+  guideId: string
+  title: string
+  body: string
+  summary?: string
+  type?: string
+  categoryId?: string
+  status?: string
+}
 
 interface Props {
   onClose: () => void
   /** 保存或提交成功后回调，页面据此刷新列表 */
   onDone: (message: string) => void
+  /**
+   * 传了就是「改自己的稿」，没传就是新建。
+   * 编辑态不新建 —— 之前只有 create，用户存了草稿就再也找不回来改，
+   * 而 /me/articles 的 PATCH 一直是通的。
+   */
+  article?: EditableGuide
 }
 
-export function GuideSubmitDrawer({ onClose, onDone }: Props) {
-  const [title, setTitle] = useState('')
-  const [summary, setSummary] = useState('')
-  const [body, setBody] = useState('')
-  const [type, setType] = useState('PLAY_GUIDE')
-  const [categoryId, setCategoryId] = useState('')
-  const [reason, setReason] = useState('投稿新指南')
+export function GuideSubmitDrawer({ onClose, onDone, article }: Props) {
+  const editing = Boolean(article)
+  const [title, setTitle] = useState(article?.title ?? '')
+  const [summary, setSummary] = useState(article?.summary ?? '')
+  const [body, setBody] = useState(article?.body ?? '')
+  const [type, setType] = useState(article?.type ?? 'PLAY_GUIDE')
+  const [categoryId, setCategoryId] = useState(article?.categoryId ?? '')
+  const [reason, setReason] = useState(editing ? '按审核意见修改' : '投稿新指南')
   const [categories, setCategories] = useState<Array<{ categoryId: string; name: string }>>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -71,20 +92,31 @@ export function GuideSubmitDrawer({ onClose, onDone }: Props) {
     setBusy(true)
     setError(null)
     try {
-      const created = await createMyGuide({
-        slug: `user-guide-${Date.now()}`,
-        title: title.trim(),
-        summary: summary.trim() || undefined,
-        body,
-        type,
-        categoryId,
-        reason: reason.trim(),
-      })
+      // slug 只在新建时给：改稿时后端按 body.containsKey("slug") 判断要不要换，
+      // 每次编辑都塞一个新时间戳会把已经发出去的链接打坏。
+      const guideId = article
+        ? await patchMyGuide(article.guideId, {
+            title: title.trim(),
+            summary: summary.trim(),
+            body,
+            type,
+            categoryId,
+            reason: reason.trim(),
+          }).then((updated) => updated.guideId)
+        : await createMyGuide({
+            slug: `user-guide-${Date.now()}`,
+            title: title.trim(),
+            summary: summary.trim() || undefined,
+            body,
+            type,
+            categoryId,
+            reason: reason.trim(),
+          }).then((created) => created.guideId)
       if (thenSubmit) {
-        await submitMyGuide(created.guideId, reason.trim())
+        await submitMyGuide(guideId, reason.trim())
         onDone('已提交审核，管理员通过后会出现在指南列表里')
       } else {
-        onDone('草稿已保存，可以在「我的投稿」里接着改')
+        onDone(editing ? '修改已保存' : '草稿已保存，可以在「我的投稿」里接着改')
       }
     } catch (err) {
       const message =
@@ -99,8 +131,12 @@ export function GuideSubmitDrawer({ onClose, onDone }: Props) {
 
   return (
     <SideDrawer
-      title="写一篇指南"
-      description="先存草稿也行；提交审核后由管理员决定是否上线。"
+      title={editing ? '修改投稿' : '写一篇指南'}
+      description={
+        editing
+          ? '改完可以只存着，也可以直接重新提交审核。'
+          : '先存草稿也行；提交审核后由管理员决定是否上线。'
+      }
       onClose={onClose}
       widthClass="max-w-[760px]"
     >
@@ -200,7 +236,7 @@ export function GuideSubmitDrawer({ onClose, onDone }: Props) {
             disabled={busy}
             onClick={() => void run(true)}
           >
-            保存并提交审核
+            {editing ? '保存并重新提交' : '保存并提交审核'}
           </button>
         </div>
       </div>

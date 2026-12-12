@@ -30,11 +30,12 @@ import { useNavigate } from 'react-router-dom'
 import { ROUTES } from '../../constants/routes'
 import { useAuth } from '../../hooks/useAuth'
 import { GuideSubmitDrawer } from '../../components/guide/GuideSubmitDrawer'
+import { MyGuidesDrawer } from '../../components/guide/MyGuidesDrawer'
 import { GuideCategoryDrawer } from '../../components/guide/GuideCategoryDrawer'
 import { usePageMenu } from '../../hooks/usePageMenu'
 import { usePermissions } from '../../hooks/usePermissions'
 import type { MenuItem } from '../../components/context-menu/StationMenu'
-import { Plus, FolderPlus, Settings2 } from 'lucide-react'
+import { Plus, FolderPlus, Settings2, FileClock } from 'lucide-react'
 import type { GuideSummary } from '../../types/domain'
 import type { PageResult } from '../../types/api'
 
@@ -260,6 +261,11 @@ export function GuideListPage() {
   const [submitNotice, setSubmitNotice] = useState('')
   /** 右键「新建章节」用的小抽屉 */
   const [categoryOpen, setCategoryOpen] = useState(false)
+  /**
+   * 「我的投稿」抽屉。入口之前是缺的：稿子存下来就再也找不回来，
+   * 被打回也只能干等通知，改不了。
+   */
+  const [myOpen, setMyOpen] = useState(false)
   const { canAccessAdmin } = usePermissions()
   const navigate = useNavigate()
 
@@ -276,6 +282,15 @@ export function GuideListPage() {
           onSelect: () => {
             setSubmitNotice('')
             setSubmitOpen(true)
+          },
+        },
+        {
+          kind: 'item',
+          label: '我的投稿',
+          icon: <FileClock size={13} />,
+          onSelect: () => {
+            setSubmitNotice('')
+            setMyOpen(true)
           },
         },
         ...(canAccessAdmin
@@ -411,6 +426,18 @@ export function GuideListPage() {
             <div className="flex items-center gap-3">
               {!loading && !error && (
                 <span className="mt-2 text-xs text-text-muted">共 {total} 篇</span>
+              )}
+              {user && (
+                <button
+                  type="button"
+                  className="mt-2 rounded-sm border border-rim px-2.5 py-1 text-[12px] text-text-secondary transition-colors hover:border-indigo hover:text-indigo"
+                  onClick={() => {
+                    setSubmitNotice('')
+                    setMyOpen(true)
+                  }}
+                >
+                  我的投稿
+                </button>
               )}
               {user && (
                 <button
@@ -792,6 +819,16 @@ export function GuideListPage() {
             setCategoryOpen(false)
             setSubmitNotice(message)
             void run(() => getGuides({ page: 1, pageSize: PAGE_SIZE, keyword: keyword || undefined }))
+          }}
+        />
+      )}
+
+      {myOpen && (
+        <MyGuidesDrawer
+          onClose={() => setMyOpen(false)}
+          onNotice={(message) => {
+            setMyOpen(false)
+            setSubmitNotice(message)
           }}
         />
       )}
