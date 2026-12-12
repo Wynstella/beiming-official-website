@@ -85,9 +85,10 @@ class ChangelogController {
         try {
             java.util.List<Map<String, Object>> rows = persistence.loadReleases();
             store.hydrate(rows);
-            if (!rows.isEmpty()) {
-                System.out.println("[changelog] hydrated " + rows.size() + " releases from PostgreSQL");
-            }
+            // 空也要打印一行。只在非空时打，排查时看到「日志里没有」就分不清
+            // 是「库里本来就没有」还是「hydrate 压根没跑」—— 这个模块已经
+            // 因为「没日志」多花过一次时间。
+            System.out.println("[changelog] hydrated " + rows.size() + " releases from PostgreSQL");
         } catch (Exception exception) {
             System.err.println("[changelog] hydrate skipped (" + exception.getClass().getSimpleName()
                     + ": " + exception.getMessage() + ") — running in memory mode");
