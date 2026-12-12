@@ -80,7 +80,7 @@ PostgreSQL 是正式持久化数据库。所有涉及新增、更新、状态流
 | `plugin-integration` | `/api/v1/plugin-integration` | `ops-core` | 38 |
 | `cross-platform-notification` | `/api/v1/cross-platform-notification` | `ops-core` | 36 |
 | `ops-image-market` | `/api/v1/ops-image-market` | `ops-core` | 49 |
-| `guide` | `/api/v1/guides` | `portal-core` | 41 |
+| `guide` | `/api/v1/guides` | `portal-core` | 46 |
 | `material` | `/api/v1/materials` | `portal-core` | 33 |
 | `online-map` | `/api/v1/online-map` | `portal-core` | 34 |
 
@@ -828,7 +828,7 @@ PostgreSQL 是 `attendance` 正式持久化验收依据。成功写接口必须�
 
 ## guide 模块接口
 
-`guide` 由 `portal-core` 承载，路径前缀为 `/api/v1/guides`，负责指南、规则、指令和外部交流入口，共 42 个路由。公开读取接口不要求登录，但按 `visibility` 过滤：`PUBLIC` 对所有人可见，`AUTHENTICATED` 要求已登录，`MEMBER_ONLY` 要求成员身份，`ADMIN_ONLY` 要求 `HELPER`、`ADMIN` 或 `OWNER`。后台读取接口要求 `HELPER`、`ADMIN` 或 `OWNER`；后台写接口要求 `ADMIN` 或 `OWNER`；`GET /admin/ops/summary` 要求 `OWNER`。`guide` 只能使用认证上下文和 profile 快照字段判断可见性，不得直接读取 auth 或 profile 数据库表。
+`guide` 由 `portal-core` 承载，路径前缀为 `/api/v1/guides`，负责指南、规则、指令和外部交流入口，共 46 个路由。公开读取接口不要求登录，但按 `visibility` 过滤：`PUBLIC` 对所有人可见，`AUTHENTICATED` 要求已登录，`MEMBER_ONLY` 要求成员身份，`ADMIN_ONLY` 要求 `HELPER`、`ADMIN` 或 `OWNER`。后台读取接口要求 `HELPER`、`ADMIN` 或 `OWNER`；后台写接口要求 `ADMIN` 或 `OWNER`；`GET /admin/ops/summary` 要求 `OWNER`。`guide` 只能使用认证上下文和 profile 快照字段判断可见性，不得直接读取 auth 或 profile 数据库表。
 
 指南类型包括 `SERVER_RULE`、`JOIN_GUIDE`、`PLAY_GUIDE`、`PLAYER_GUIDE`、`ENGINEERING`、`ACTIVITY_GUIDE`、`COMMAND_REFERENCE`、`CLIENT_SETUP`、`JAVA_ENVIRONMENT`、`SERVER_ADDRESS`、`DOWNLOAD_ACCELERATION`、`EXTERNAL_CHANNEL`、`TROUBLESHOOTING`、`PLUGIN_GUIDE` 和 `OTHER`。受众包括 `VISITOR`、`REGISTERED_USER`、`MEMBER`、`HELPER`、`ADMIN` 和 `OPERATOR`。可见性包括 `PUBLIC`、`AUTHENTICATED`、`MEMBER_ONLY` 和 `ADMIN_ONLY`。状态包括 `DRAFT`、`PENDING_REVIEW`、`APPROVED`、`REJECTED`、`NEEDS_CHANGES`、`PUBLISHED`、`OFFLINE`、`ARCHIVED` 和 `DELETED`。状态流转规则为：`DRAFT` 可提交审核转 `PENDING_REVIEW`；`PENDING_REVIEW` 可通过转 `APPROVED`、拒绝转 `REJECTED`、要求修改转 `NEEDS_CHANGES`；`APPROVED` 可发布转 `PUBLISHED`、下线转 `OFFLINE`、退回修改转 `NEEDS_CHANGES`；`PUBLISHED` 可下线转 `OFFLINE`；`REJECTED`、`NEEDS_CHANGES` 和 `OFFLINE` 可重新提交审核转 `PENDING_REVIEW`；任意非终态可归档转 `ARCHIVED`、删除转 `DELETED`；`ARCHIVED` 和 `DELETED` 为终态，归档或删除后的编辑返回 `409/43910`。
 

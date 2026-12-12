@@ -3112,3 +3112,41 @@ resolver 链（后注册先问），但 `data-ctx-scope` 只包了社区六个�
 纸面相邻像素差 RMS 0.9（顶栏 1.65），即纹理极细——vision 报的「噪点过强」是截图压缩伪影，
 不是设计问题；同一套图两次判分 8.5 / 5.5，视觉评分只用来找别扭，判据要落到像素和
 `getComputedStyle`。
+
+## 2026-12-13 凌晨（续）：我的投稿闭环 + 新建稿时间戳 bug
+
+投稿抽屉此前只有「建」，用户存了草稿就再也摸不到它 —— 后端 `/guides/me/articles`
+的列表、改稿、提交审核一直是通的，缺的只是一个入口。这轮把它补齐，顺带挖出一个
+从 12-03 就漏着的时间戳 bug。
+
+**新增**
+- `components/guide/MyGuidesDrawer.tsx`：我的投稿列表。状态用胶囊（草稿 / 待审核 /
+  需修改 / 已驳回 / 已发布 / 已归档），只有 DRAFT / NEEDS_CHANGES / REJECTED 这三种
+  露出「修改」「提交审核」—— 和后端 `patchMyArticle` 的状态白名单一致，界面不给人
+  点了会被 409 的按钮。点「修改」直接把列表换成 `GuideSubmitDrawer`（它自带抽屉壳），
+  不叠两层侧栏。
+- `GuideSubmitDrawer` 增加 `article` prop：传了就是改稿，走 PATCH；没传才是新建。
+  改稿时不发 `slug` —— 后端按 `body.containsKey("slug")` 决定换不换，每次编辑塞新
+  时间戳会把已发出去的链接打坏。
+- 指南页两个入口：标题栏「我的投稿」按钮 + 右键菜单「我的投稿」。两个都实测过
+  （右键得用 CDP 真实右键，合成 `contextmenu` 事件不触发 usePageMenu）。
+
+**修的 bug：新建稿的 createdAt / updatedAt 是假的**
+- 现象：`/guides/me/articles` 返回新稿 `createdAt: 2026-05-20`、`updatedAt: 2026-05-30`，
+  于是「我的投稿」里每条都显示成 5 月。
+- 根因：`GuideArticle` 类字段的**初始化默认值**是硬编码的 2026-05-20 / 2026-05-30
+  （给种子数据用的），而 `articleFromBody()` 从没显式设过这两个字段。12-03 把
+  `now()` 从死常量换成 `Instant.now()` 时只修了时钟本身，这批字段默认值没动，
+  所以新数据一直继承种子时间。
+- 修法：`articleFromBody` 里显式 `createdAt = now()` / `updatedAt = now()`，并顺手
+  补 `updatedBy = actor.id()`。**不改类默认值** —— 种子和快照回退还靠它们兜底，
+  动这里会连带影响历史数据。
+- 回归测试：`GuideMyArticlesTest.createdDraftCarriesRealTimestamps`，断言不等于两个
+  种子常量、且离 `Instant.now()` 不超过 60 分钟（不写死日期，免得跟着日历过期）。
+
+**顺手更正**：`docs/api-reference.md` 里 `guide` 的路由数还写着 41 / 42，实际是 46
+（12-12 补 4 条 /guides 端点时只改了代码里的守卫值，文档没同步）。
+
+**验收**：后端 `GuideMyArticlesTest` 5 条全绿；容器重建 healthy 后实测新稿
+`createdAt = 2026-12-12T20:44:25Z`（即北京时间 12-13 04:44）；入口宽度仍是 0.382、
+top 仍与导航底边对齐；自测数据全部清理，`/me/articles` 只剩原有那条。
