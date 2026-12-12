@@ -139,6 +139,11 @@ export const changelog = {
   meBookmarks: () => `${V1}/changelog/me/bookmarks`,
   bookmark: (releaseId: string) => `${V1}/changelog/me/releases/${releaseId}/bookmark`,
   unbookmark: (releaseId: string) => `${V1}/changelog/me/releases/${releaseId}/unbookmark`,
+  // 后台：列表 / 单条 / 动作。动作按状态机分，不是一个大 POST。
+  adminReleases: () => `${V1}/changelog/admin/releases`,
+  adminRelease: (releaseId: string) => `${V1}/changelog/admin/releases/${releaseId}`,
+  adminAction: (releaseId: string, action: string) =>
+    `${V1}/changelog/admin/releases/${releaseId}/${action}`,
 } as const
 
 // ── online-map ──
