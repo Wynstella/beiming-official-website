@@ -80,6 +80,15 @@ const VISIBILITY_OPTIONS: Array<{ value: ChangelogVisibility; label: string }> =
   { value: 'STAFF_ONLY', label: '仅管理' },
 ]
 
+function GroupHeading({ text, hint }: { text: string; hint?: string }) {
+  return (
+    <div className="flex items-baseline gap-2 border-b border-rim/50 pb-1">
+      <span className="font-display text-[12.5px] tracking-[0.18em] text-indigo/80">{text}</span>
+      {hint ? <span className="text-[11px] text-text-muted">{hint}</span> : null}
+    </div>
+  )
+}
+
 const MAX_GROUPS = 3
 const MAX_ITEMS_PER_GROUP = 10
 
@@ -229,8 +238,13 @@ export function ReleaseEditorDrawer({ onClose, onSubmit, busy = false, error, in
       widthClass="max-w-[720px]"
       onClose={onClose}
     >
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-        {/* 版本三件套 */}
+      <div className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+        {/*
+          分段小标题不是装饰：一屏十几个字段全平铺，眼睛没有落脚点，
+          填到一半会不知道自己进到哪一段了。
+        */}
+        <GroupHeading text="标识" hint="slug 是网址后缀，建完不能再改" />
+        <div className="space-y-3 rounded-sm border border-rim/40 px-3 py-3">
         <div className="grid grid-cols-2 gap-3">
           <label className="block">
             <span className="text-[11px] tracking-[0.14em] text-text-muted">slug</span>
@@ -263,8 +277,10 @@ export function ReleaseEditorDrawer({ onClose, onSubmit, busy = false, error, in
             placeholder="秋季版本更新"
           />
         </label>
+        </div>
 
-        <div className="grid grid-cols-3 gap-3">
+        <GroupHeading text="版本属性" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 xl:grid-cols-3">
           <label className="block">
             <span className="text-[11px] tracking-[0.14em] text-text-muted">版本类型</span>
             <select
@@ -321,6 +337,7 @@ export function ReleaseEditorDrawer({ onClose, onSubmit, busy = false, error, in
           </label>
         ) : null}
 
+        <GroupHeading text="说明" hint="摘要显示在列表卡片上，正文只在详情里" />
         <label className="block">
           <span className="text-[11px] tracking-[0.14em] text-text-muted">摘要</span>
           <input
@@ -345,7 +362,7 @@ export function ReleaseEditorDrawer({ onClose, onSubmit, busy = false, error, in
         <section className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] tracking-[0.14em] text-text-muted">
-              变更内容 · {groups.length}/{MAX_GROUPS} 组
+              变更内容 · 第 {groups.length} 组，最多 {MAX_GROUPS} 组
             </span>
             {groups.length < MAX_GROUPS ? (
               <button type="button" className="btn-ink-ghost text-[12px]" onClick={addGroup}>
@@ -421,6 +438,7 @@ export function ReleaseEditorDrawer({ onClose, onSubmit, busy = false, error, in
           ))}
         </section>
 
+        <GroupHeading text="审计" hint="理由会进审计日志，之后能查到是谁为什么改的" />
         <label className="block">
           <span className="text-[11px] tracking-[0.14em] text-text-muted">操作理由（必填）</span>
           <input
