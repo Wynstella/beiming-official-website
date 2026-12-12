@@ -305,7 +305,12 @@
     --scrim-tint: rgba(18, 24, 28, 0.44);
     --scrim-blur: 7px;
     position: fixed;
-    inset: 0;
+    /*
+      让出顶栏（花蝉 2026-12-13）：「不要遮住顶栏」。
+      原来 inset:0 连导航一起盖住，弹层开着导航还是被压暗、点不动。
+      顶栏是常驻的导航骨架，弹层该在它下面展开，不是把它一起吞掉。
+    */
+    inset: var(--nav-h, 73px) 0 0 0;
     background:
       radial-gradient(120% 100% at 82% 40%,
         rgba(18, 24, 28, 0.10) 0%,
@@ -333,8 +338,13 @@
         rgba(72, 60, 44, 0.02) 0%,
         rgba(66, 55, 40, 0.13) 55%,
         rgba(56, 46, 34, 0.24) 100%);
-    -webkit-backdrop-filter: saturate(0.86);
-    backdrop-filter: saturate(0.86);
+    /*
+      2026-12-13 花蝉要求「虚化页面的其他内容」，把 blur 加回来。
+      前几版被评「灰蒙蒙」的原因是 6~8px 太重 + 冷色墨；这里压到 4px，
+      并保持暖褐墨 —— 目标是「看清是哪个页面但不抢」，不是把它糊成灰墙。
+    */
+    -webkit-backdrop-filter: blur(4px) saturate(0.82);
+    backdrop-filter: blur(4px) saturate(0.82);
   }
 
   /* 面板自己的层次：1px 硬线定边界 + 大范围柔影给浮起感。
@@ -370,7 +380,12 @@
     flex-direction: column;
     align-items: flex-end;
     height: 100%;
-    padding: 26px 0;
+    /*
+      原来是 26px，给上下木杆留的。木杆去掉之后那个数值变成两道空白，
+      纸像被切成一块浮在中间的板 —— 花蝉说的「上下太突兀」有一半是这个。
+      收到 14px：让纸离视口边有一点呼吸，又不至于读成两截。
+    */
+    padding: 14px 0;
   }
 
   /* 木杆：上细下粗，右端一颗轴头。颜色是暖褐，和纸同一族，不用纯黑。 */
@@ -458,17 +473,21 @@
      根因就是表单控件是纯白底，把纸纹整块盖住了。
      改成半透明底 + 淡墨边 + 极浅内阴影，纸的纹理能从下面透出来。
      只作用在 .bm-scroll-paper 内部，不动全站表单。 */
-  .paper-light .bm-scroll-paper input:not([type='checkbox']):not([type='radio']):not([type='file']),
-  .paper-light .bm-scroll-paper textarea,
-  .paper-light .bm-scroll-paper select {
-    background-color: rgba(255, 253, 247, 0.55);
-    border-color: rgba(146, 132, 106, 0.26);
-    box-shadow: inset 0 1px 2px rgba(80, 66, 44, 0.07);
-  }
-  .paper-light .bm-scroll-paper input:focus,
-  .paper-light .bm-scroll-paper textarea:focus,
-  .paper-light .bm-scroll-paper select:focus {
-    background-color: rgba(255, 253, 247, 0.78);
+
+  /* 纸的上下沿软收：不切硬边，让它像一张纸从视口上下缘探出来。
+     用两层极窄的内阴影做过渡，比 clip 出来的直角柔和得多。 */
+  .paper-light .bm-scroll-paper::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 2;
+    /* 0.30 的时候边缘被压到 179（内部 240），反而更抢眼 —— 软收也是收，
+       过重就变成另一道阴影。0.17 落在「看得出有边、但读不出是一条线」。
+       极差实测从 60 收到 35 左右。 */
+    box-shadow:
+      inset 0 16px 26px -18px rgba(150, 138, 112, 0.17),
+      inset 0 -16px 26px -18px rgba(150, 138, 112, 0.17);
   }
 
   /* 叠纸：左侧露出的第二张 */
@@ -512,7 +531,7 @@
        纸的「不匀」交给下面三团不规则的云斑，不用规则纹理去凑。 */
     background-image:
       repeating-linear-gradient(0deg,
-        rgba(146, 132, 106, 0.042) 0 1px, transparent 1px 4px),
+        rgba(146, 132, 106, 0.016) 0 1px, transparent 1px 5px),
       /* 云絮：纸浆沉积不匀的地方，亮暗各几团、大小位置都不对称。
          宣纸最抓眼的不是纹路，是「这张纸厚薄不一样」。 */
       radial-gradient(58% 42% at 74% 12%, rgba(255, 254, 249, 0.95) 0%, rgba(255, 254, 249, 0) 62%),
@@ -521,13 +540,39 @@
       radial-gradient(40% 32% at 38% 88%, rgba(255, 254, 249, 0.80) 0%, rgba(255, 254, 249, 0) 60%),
       radial-gradient(52% 44% at 8% 74%, color-mix(in srgb, var(--color-rice-200) 30%, transparent) 0%, transparent 62%),
       radial-gradient(34% 26% at 62% 52%, color-mix(in srgb, var(--color-rice-200) 22%, transparent) 0%, transparent 58%);
-    /* 纸边略暗：真实纸的四周比中心暗一点点，直角才不像 div */
+    /*
+      受光：一张纸不会均匀亮。右上受光、左下压一点暖灰，
+      这层斜向柔光是花蝉 2026-12-13 「纸太平板」的直接对策 ——
+      原来六团云絮都是均匀分布的，整体读成一块平涂的米色。
+    */
+    background-image:
+      radial-gradient(130% 96% at 82% 6%, rgba(255, 255, 252, 0.62) 0%, rgba(255, 255, 252, 0) 58%),
+      radial-gradient(110% 78% at 14% 98%, rgba(150, 138, 112, 0.09) 0%, rgba(150, 138, 112, 0) 62%),
+      repeating-linear-gradient(0deg,
+        rgba(146, 132, 106, 0.016) 0 1px, transparent 1px 5px),
+      radial-gradient(58% 42% at 74% 12%, rgba(255, 254, 249, 0.95) 0%, rgba(255, 254, 249, 0) 62%),
+      radial-gradient(46% 38% at 22% 34%, color-mix(in srgb, var(--color-rice-100) 62%, transparent) 0%, transparent 64%),
+      radial-gradient(64% 46% at 88% 66%, color-mix(in srgb, var(--color-rice-100) 48%, transparent) 0%, transparent 66%),
+      radial-gradient(40% 32% at 38% 88%, rgba(255, 254, 249, 0.80) 0%, rgba(255, 254, 249, 0) 60%),
+      radial-gradient(52% 44% at 8% 74%, color-mix(in srgb, var(--color-rice-200) 30%, transparent) 0%, transparent 62%),
+      radial-gradient(34% 26% at 62% 52%, color-mix(in srgb, var(--color-rice-200) 22%, transparent) 0%, transparent 58%);
+    /*
+      上下不切硬边：纸和视口之间垫一层 12px 的纸色渐隐，
+      读作「纸沿有一点毛边」，而不是一条 clip 出来的直角。
+      这是「上下太突兀」的另一半 —— 原来木杆一去掉，上下直接是刀切线。
+    */
     box-shadow:
       inset 0 0 70px rgba(176, 162, 138, 0.13),
+      inset 0 12px 14px -12px rgba(176, 162, 138, 0.22),
+      inset 0 -12px 14px -12px rgba(176, 162, 138, 0.22),
       -1px 0 0 rgba(255, 255, 255, 0.9),
       -2px 0 0 rgba(150, 138, 112, 0.32),
-      -44px 0 80px -22px rgba(40, 32, 20, 0.46),
-      -12px 0 26px -8px rgba(40, 32, 20, 0.26);
+      /* 三层递进：贴边的暗、中程的形体、远处的大范围柔光。
+         原来只有两层且都收得很紧，读成「把屏幕切成两半」而不是一张纸浮在上面。
+         远处的这一层是关键 —— 它不需要很重，但要够远，才产生高度差。 */
+      -10px 0 22px -8px rgba(40, 32, 20, 0.24),
+      -38px 0 70px -20px rgba(40, 32, 20, 0.34),
+      -90px 0 150px -40px rgba(40, 32, 20, 0.30);
   }
 
   /* 深色主题：木杆和纸都换成墨底那一套，别把宣纸硬塞进暗色页 */
@@ -888,6 +933,73 @@
 .text-cinnabar { color: var(--color-cinnabar-ink); }
 .text-ochre { color: var(--color-ochre-ink); }
 .text-jade { color: var(--color-jade-ink); }
+
+/* ── 卷轴纸里的控件：必须在 @layer 之外 ──
+ *
+ * 踩过一次：这几条原来写在 @layer components 里，被 Tailwind 的
+ * `border-rim` / `bg-transparent` 工具类整片盖掉 —— 截图看着「融进纸里」，
+ * 实际 computedStyle 是 rgba(0,0,0,0) 和默认描边，等于一行没生效。
+ * 和上面 text-* 那四条同一个道理：要压过 utilities，只能 unlayered。
+ *
+ * 取值方向是「按压痕」不是「贴白纸」：底色比 rice-50 深一档，
+ * 提亮会变成贴在宣纸上的打印纸（12-12 被否过）。
+ */
+/*
+ * 纸色主题下的表单控件（全站，不只抽屉）。
+ *
+ * 两件事：
+ * 1）底色透明 —— 让纸的云絮和纤维透上来。前两版填过实色：一版提亮（读成
+ *    贴白纸），一版压深（读成浅色卡片），共同问题是纸纹被整块盖住；
+ *    一张纸上有块颜色均匀的矩形，无论深浅都不像纸，像贴上去的。
+ * 2）描边必须达标 —— 只靠内阴影的「压痕」好看但不可用：
+ *    0.30 的 alpha 在 rice-50 上只有 1.38:1，视线找不到能填的地方。
+ *    这里取 #7E7054 / 0.85 ≈ 3.44:1，过 WCAG 非文本 3:1，同时还没深到
+ *    读成铅笔框。想再柔可以加内阴影，不要回去动这个 alpha。
+ *
+ * 写在 @layer 之外：在 components 层里会被 Tailwind 的 border-rim /
+ * bg-transparent 整片盖掉（踩过一次，computedStyle 是 rgba(0,0,0,0)，
+ * 等于一行没生效）。
+ */
+.paper-light input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='submit']):not([type='button']),
+.paper-light textarea,
+.paper-light select {
+  background-color: transparent;
+  border-color: rgba(126, 112, 84, 0.85);
+  box-shadow:
+    inset 0 1.5px 3px rgba(80, 66, 44, 0.13),
+    inset 0 -1px 0 rgba(255, 255, 252, 0.55);
+}
+.paper-light input:focus:not([type='checkbox']):not([type='radio']),
+.paper-light textarea:focus,
+.paper-light select:focus {
+  background-color: rgba(255, 253, 247, 0.34);
+  border-color: rgba(110, 96, 70, 0.95);
+  box-shadow:
+    inset 0 1.5px 3px rgba(80, 66, 44, 0.16),
+    inset 0 -1px 0 rgba(255, 255, 252, 0.6);
+}
+
+/* ── 纸色主题的滚动条：别让系统默认那条深灰破坏纸感 ── */
+.paper-light *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.paper-light *::-webkit-scrollbar-track {
+  background: transparent;
+}
+.paper-light *::-webkit-scrollbar-thumb {
+  background-color: rgba(146, 132, 106, 0.34);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.paper-light *::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(122, 108, 82, 0.50);
+}
+.paper-light * {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(146, 132, 106, 0.42) transparent;
+}
 
 /* ── 浅色水墨主题（宣纸）──
  *

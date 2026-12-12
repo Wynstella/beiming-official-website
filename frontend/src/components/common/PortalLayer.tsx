@@ -25,6 +25,21 @@ export function PortalLayer({ children }: { children: ReactNode }) {
     setPaper(document.querySelector('.paper-light') !== null)
   }, [])
 
+  /*
+   * 锁住背景滚动（花蝉 2026-12-13 提的「两根滚动条」）：
+   * 弹层自带滚动区，背景页面同时还能滚的时候，滚轮到底会「穿透」到背后那张页，
+   * 视线和操作都会错位。
+   * 用 overflow 而不是 position:fixed —— 后者会让页面跳回顶部，
+   * 关掉弹层之后用户找不回原来的位置。
+   */
+  useEffect(() => {
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previous
+    }
+  }, [])
+
   return createPortal(
     <div className={paper ? 'paper-light contents' : 'contents'}>{children}</div>,
     document.body,

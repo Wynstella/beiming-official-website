@@ -15,12 +15,15 @@ interface Props {
   title: string
   description?: string
   onClose: () => void
-  /** 抽屉最大宽度，默认 560px；宽表格可以传 max-w-[720px]。 */
+  /**
+   * 只用来追加约束（比如宽表格想拉到 720 上限），
+   * 不再由调用方决定宽度 —— 统一 38.2vw，见下方注释。
+   */
   widthClass?: string
   children: ReactNode
 }
 
-export function SideDrawer({ title, description, onClose, widthClass = 'max-w-[560px]', children }: Props) {
+export function SideDrawer({ title, description, onClose, widthClass = '', children }: Props) {
   /*
    * 走 PortalLayer，不是裸 createPortal —— 两个理由都写在那个组件里：
    * 不挂 body 会被 AppShell 的 `isolate` 关在里面、压不住 sticky 导航；
@@ -30,15 +33,20 @@ export function SideDrawer({ title, description, onClose, widthClass = 'max-w-[5
     <PortalLayer>
     <div className="scrim z-50 flex justify-end" onClick={onClose}>
       {/*
-        卷轴结构（花蝉 2026-12-13 定）：上下各一根木杆，纸面夹在中间，
-        左侧露出 6px 的第二张纸。读作「从一叠纸里抽出这一卷」，
-        而不是一块面板贴在页面上。样式全在 index.css 的 .bm-scroll-*。
+        侧栏宽度收口到 38.2vw（花蝉 2026-12-13 定的比例）：
+        再宽就喧宾夺主，再窄长表单挤成一条。下限 400px 保窄屏可读，
+        上限 720px 防超宽屏把正文拉成长句。
+        外部传的 widthClass 只用来追加约束，不再各自定宽度 ——
+        十一个调用方各写一个 max-w，正是宽度失控的来源。
+
+        上下木杆去掉了：在这个窄侧栏里两根深棕横条读作「封条」，
+        把纸切成三段，上下都突兀。纸面自己承担边界，
+        只留左侧那层第二张纸（「从一叠纸里抽出这一张」的意象还在）。
       */}
       <div
-        className={`bm-scroll w-full ${widthClass}`}
+        className={`bm-scroll w-[38.2vw] min-w-[400px] max-w-[720px] ${widthClass}`}
         onClick={(event) => event.stopPropagation()}
       >
-        <i className="bm-scroll-rod top" aria-hidden="true" />
         <aside className="bm-scroll-paper flex flex-col">
           <span className="bm-scroll-stack" aria-hidden="true" />
           {/*
@@ -54,11 +62,10 @@ export function SideDrawer({ title, description, onClose, widthClass = 'max-w-[5
               关闭
             </button>
           </header>
-          <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 pb-12">
+          <div className="relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 pb-16">
             {children}
           </div>
         </aside>
-        <i className="bm-scroll-rod bot" aria-hidden="true" />
       </div>
     </div>
     </PortalLayer>
