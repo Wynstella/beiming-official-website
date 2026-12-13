@@ -568,11 +568,16 @@ class ProfileEvidenceConfig {
      */
     @Bean
     cn.beiming.core.AccountDisplayNameLookup accountDisplayNameLookup(ProfileStore store) {
-        return userId -> {
+        cn.beiming.core.AccountDisplayNameLookup impl = userId -> {
             if (userId == null) return java.util.Optional.empty();
             String fromProfile = store.displayNameSnapshotByUserId(userId);
             return java.util.Optional.ofNullable(fromProfile).filter(name -> !name.isBlank());
         };
+        // 同时装进静态持有者：dm 那侧只在运行时取，不声明 bean 参数，
+        // 否则 Spring 会在定义图上记一条 dm → profile 的边，和 profile → auth 一起成环。
+        cn.beiming.core.AccountDisplayNameHolder.install(
+                userId -> impl.displayNameOf(userId).orElse(null));
+        return impl;
     }
 
     @Bean

@@ -38,29 +38,21 @@ public class DirectMessageModule {
 
     private final AuthSessionResolver sessions;
     private final DmPersistence persistence;
-    /**
-     * 按 userId 翻显示名。会话里只带 {@code usr_xxx}，前端翻不出人名就只能甩长串；
-     * 用 core 的只读契约由 profile 实现，这里不直接摸 profile 的表。
-     * <b>必须运行时取</b>：构造期直接注入会跟 profile 形成 Spring 循环依赖。
-     */
-    private final org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AccountDisplayNameLookup> displayNames;
+    // 显示名走 core 的静态持有者，不注入任何 bean —— 见 AccountDisplayNameHolder 的注释。
 
     private final Map<String, DmConversation> conversations = new LinkedHashMap<>();
     private final Map<String, List<DmMessage>> messages = new LinkedHashMap<>();
     private final Map<String, DmParticipant> participants = new LinkedHashMap<>();
 
-    public DirectMessageModule(AuthSessionResolver sessions, DmPersistence persistence,
-                               org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AccountDisplayNameLookup> displayNames) {
+    public DirectMessageModule(AuthSessionResolver sessions, DmPersistence persistence) {
         this.sessions = sessions;
         this.persistence = persistence;
-        this.displayNames = displayNames;
         hydrate();
     }
 
     /** 显示名兜底查询：查不到返回 null，调用方自己决定怎么显示。 */
     private String displayNameOf(String userId) {
-        cn.beiming.core.AccountDisplayNameLookup lookup = displayNames == null ? null : displayNames.getIfAvailable();
-        return lookup == null || userId == null ? null : lookup.displayNameOf(userId).orElse(null);
+        return cn.beiming.core.AccountDisplayNameHolder.displayNameOf(userId);
     }
 
     // ── 端点 ──────────────────────────────────────────────────────────────
