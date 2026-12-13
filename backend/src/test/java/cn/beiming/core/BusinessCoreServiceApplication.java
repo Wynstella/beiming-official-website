@@ -18,6 +18,7 @@ import org.springframework.context.annotation.FullyQualifiedAnnotationBeanNameGe
                 "cn.beiming.serverstatus",
                 "cn.beiming.resource",
                 "cn.beiming.admin",
+                "cn.beiming.dm",
                 "cn.beiming.export"
         },
         nameGenerator = FullyQualifiedAnnotationBeanNameGenerator.class,

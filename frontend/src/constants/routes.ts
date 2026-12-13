@@ -40,6 +40,7 @@ export const ROUTES = {
   MY_EXAMS: '/me/exams',
   MY_WHITELIST: '/me/whitelist',
   MY_INVITATIONS: '/me/invitations',
+  MESSAGES: '/me/messages',
   MY_ATTENDANCE: '/me/attendance',
 
   // 社区

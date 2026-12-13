@@ -83,6 +83,7 @@ import { CommunityModerationPage } from '../pages/community/CommunityModerationP
 // 后台
 
 // 运维
+import { MessagesPage } from '../pages/account/MessagesPage'
 import { OpsOverviewPage } from '../pages/ops/OpsOverviewPage'
 import { OpsNodesPage } from '../pages/ops/OpsNodesPage'
 import { OpsAssetsPage } from '../pages/ops/OpsAssetsPage'
@@ -267,6 +268,7 @@ export function AppRouter() {
           （ROUTES 里没有 ME）。补一条 200 重定向，手输/旧链接都能落地。 */}
       <Route path="/me" element={<Navigate to={ROUTES.PROFILE} replace />} />
       {shellAccount(ROUTES.PROFILE, <ProtectedRoute><ProfilePage /></ProtectedRoute>, direction)}
+      {shellAccount(ROUTES.MESSAGES, <ProtectedRoute><MessagesPage /></ProtectedRoute>, direction)}
       {shellAccount(ROUTES.NOTIFICATIONS, <ProtectedRoute><NotificationPage /></ProtectedRoute>, direction)}
       {shellAccount(ROUTES.SECURITY, <ProtectedRoute><SecurityPage /></ProtectedRoute>, direction)}
       {shell(ROUTES.ONBOARDING, <ProtectedRoute><OnboardingPage /></ProtectedRoute>, direction)}

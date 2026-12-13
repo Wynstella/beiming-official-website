@@ -41,6 +41,7 @@ import org.springframework.context.annotation.FullyQualifiedAnnotationBeanNameGe
                 "cn.beiming.search",
                 "cn.beiming.site",
                 "cn.beiming.export",
+                "cn.beiming.dm",
                 "cn.beiming.attendance",
                 "cn.beiming.portalcore",
                 "cn.beiming.guide",

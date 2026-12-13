@@ -369,6 +369,35 @@ PostgreSQL 是 `profile` 正式持久化验收依据。成功写接口必须经 
 
 PostgreSQL 是 `notification` 正式持久化验收依据。新增、更新、状态流转、审计、幂等或请求日志相关自动化测试必须使用 `SpringBootTest` 的 `RANDOM_PORT` 和 Testcontainers PostgreSQL，通过真实 HTTP 请求进入后端，不允许用 MockMvc 替代真实链路。成功写接口必须覆盖 `POST /admin/messages`、`POST /admin/messages` 幂等重放、`POST /admin/messages` 同键不同指纹冲突、`POST /admin/messages/from-template`、`PATCH /me/{notificationId}/read`、`PATCH /me/read-all`、`PATCH /me/{notificationId}/archive`、`POST /admin/templates`、`POST /admin/templates` 幂等重放、`POST /admin/templates` 同键不同指纹冲突、`PATCH /admin/templates/{templateId}`、`PATCH /admin/templates/{templateId}/disable` 和 `PATCH /admin/templates/{templateId}/enable`。每个成功写接口后必须使用独立 SQL 查询验证 `notification_messages`、`notification_recipients`、`notification_templates`、`app_audit_logs` 和 `app_request_logs`；带 `idempotencyKey` 的接口还必须验证 `app_idempotency_records`；测试日志必须输出 `SQL evidence`。`notification_messages`、`notification_recipients`、`notification_templates`、`app_audit_logs`、`app_idempotency_records` 和 `app_request_logs` 必须在同一事务内提交，审计失败、幂等写入失败或请求日志写入失败都必须回滚业务写入。
 
+#### 在线玩家名单（server-status）
+
+`GET /api/v1/server-status/instances/{instanceId}` 增加两个字段：
+
+- `players`：在线玩家数组（`{name, uuid?}`），当前恒为 `[]`。
+- `playersSupported`：当前恒为 `false`。
+
+原因：名字来自 Minecraft SLP 响应里的 `players.sample`，而仓库里还没有真实采集端（`node-daemon` 未接入，花蝉定「统计插件之后装」）。接口先按最终形状返回，前端据此显示「该采集源不提供名单」，不拿人数伪造名单。采集端接入后只需在快照落库时写入 sample，字段形状不变。
+
+## 站内私信（/messages）
+
+登录成员之间的一对一私信。不做群聊、不做附件、不做实时推送（前端 5 秒轮询，页面隐藏时暂停）。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/messages/conversations` | 我的会话列表，按最后消息时间倒序；含对方摘要、最后一条、未读数、我是否屏蔽了对方。 |
+| POST | `/api/v1/messages/conversations` | `{targetUserId}`，找到或新建与某人的会话，返回 `{conversationId, created}`。同一对成员只有一个会话（幂等）。 |
+| GET | `/api/v1/messages/conversations/{id}/messages` | 消息分页（`page`/`pageSize`，默认 1/50，上限 100），按时间正序。 |
+| POST | `/api/v1/messages/conversations/{id}/messages` | `{body}`，1–2000 字。发送后更新会话 `last_message_at`。 |
+| POST | `/api/v1/messages/conversations/{id}/read` | 把我这一侧的 `last_read_at` 推到当前时间，未读数归零。 |
+| POST | `/api/v1/messages/conversations/{id}/block` | `{blocked:true|false}`，我屏蔽对方。 |
+| GET | `/api/v1/messages/unread-count` | `{count}`，所有会话未读之和。 |
+
+规则：
+- 必须登录（401/41001）；不能给自己发（400/40001）；不是会话参与方（403/42001）；对方已被我屏蔽时我不能再发（409/49501）；我被对方屏蔽时我发不出去（409/49502）。
+- 删除只是把 `deleted_at` 写上，消息本人视图隐藏，不物理删除、不做撤回。
+- 会话与消息落 `dm_conversations` / `dm_participants` / `dm_messages`，重启读回。
+- 防滥用（每日首条限 5 个新人）尚未实现，等社区关注关系接通后再补，不在接口里假装有。
+
 ### 个人数据导出（/me/data-export）
 
 登录用户一次性拿到自己在站内的数据快照，用于迁移、留档或「我到底存了什么」的核对。
