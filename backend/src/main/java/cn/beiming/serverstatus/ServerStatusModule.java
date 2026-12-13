@@ -60,8 +60,12 @@ class ServerStatusModule {
     }
 
     @Bean("serverStatusTestAuthContextProvider")
-    TestAuthContextProvider testAuthContextProvider() {
-        return new TestAuthContextProvider();
+    TestAuthContextProvider testAuthContextProvider(
+            org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver) {
+        // 2026-12-13：这里原来只手握测试桩 token（owner-token 之类），真实登录拿到的 ses_* 一律 41001
+        // invalid session —— 结果后台线路/采集源一个都录不进去，状态页永远 lines: []。
+        // 与 content / resource 对齐：桩 token 优先，认不出来再问 core.AuthSessionResolver。
+        return new TestAuthContextProvider(sessionResolver);
     }
 
     @Bean
@@ -919,6 +923,14 @@ class ServerStatusStore {
             if (body.containsKey("publicVisible")) source.publicVisible = optionalBoolean(body, "publicVisible", source.publicVisible);
             if (body.containsKey("sortOrder")) source.sortOrder = integer(body, "sortOrder");
             if (body.containsKey("timeoutMs")) source.timeoutMs = optionalInt(body, "timeoutMs", source.timeoutMs, 500, 10000);
+            // 2026-12-13：与 patchLine 同一类漏实现 —— API 文档列了 primary / startedAt / adminNote，
+            // 代码一个都没处理，PATCH 返回 200 却什么都没改。
+            if (body.containsKey("primary")) source.primary = optionalBoolean(body, "primary", source.primary);
+            if (body.containsKey("startedAt")) {
+                Instant startedAt = optionalInstant(body, "startedAt");
+                source.startedAt = startedAt == null ? source.startedAt : startedAt;
+            }
+            if (body.containsKey("adminNote")) source.adminNote = optionalStringMax(body, "adminNote", 1000);
             source.updatedBy = actor.userId;
             source.updatedAt = now();
             writeAudit(actor, "SOURCE", sourceId, "SERVER_STATUS_SOURCE_UPDATED", reason);
@@ -1067,6 +1079,11 @@ class ServerStatusStore {
             if (body.containsKey("description")) line.description = optionalStringMax(body, "description", 300);
             if (body.containsKey("publicVisible")) line.publicVisible = optionalBoolean(body, "publicVisible", line.publicVisible);
             if (body.containsKey("sortOrder")) line.sortOrder = integer(body, "sortOrder");
+            // 2026-12-13：API 文档早就写了允许改 primary，代码里一直没实现 ——
+            // 结果「把首屏入口从地址1挪到地址4」这种运营动作 PATCH 返回 200 success，
+            // 实际一个字段都没动。同时补 adminNote（文档同样列了它）。
+            if (body.containsKey("primary")) line.primary = optionalBoolean(body, "primary", line.primary);
+            if (body.containsKey("adminNote")) line.adminNote = optionalStringMax(body, "adminNote", 1000);
             line.updatedBy = actor.userId;
             line.updatedAt = now();
             writeAudit(actor, "LINE", lineId, "SERVER_STATUS_LINE_UPDATED", reason);
@@ -1392,10 +1409,24 @@ class ServerStatusStore {
                 "players", List.of(), "playersSupported", false);
     }
 
+
+    private java.util.Optional<SnapshotRecord> latestSnapshotForLine(String lineId) {
+        return snapshots.values().stream()
+                .filter(snapshot -> lineId.equals(snapshot.lineId))
+                .max(java.util.Comparator.comparing(snapshot -> snapshot.checkedAt));
+    }
     private Map<String, Object> publicLineView(LineRecord line) {
+        // 2026-12-13：补 primary。5 条线路里哪条是首屏入口，前端得知道——
+        // 否则只能拿「第一条」凑，首屏可能正好挂在一条上游已判定无服务器的线路上。
+        // primary 是纯路由标记，不含 target/checkTarget 等后台字段，可公开。
         return mapOf("lineId", line.lineId, "name", line.name, "entryAddress", line.entryAddress, "description", line.description,
                 "status", line.currentStatus, "latencyMs", line.latencyMs, "packetLossPercent", line.packetLossPercent,
-                "lastCheckedAt", string(line.updatedAt), "sortOrder", line.sortOrder);
+                // 2026-12-13：lastCheckedAt 原来直接取 updatedAt —— 但 updatedAt 只是「这条记录被改过」，
+                // 从没真正探测过时也会显示一个刚过去的时间，访客会读成「刚刚检查过，正常」。
+                // 只有确实存在该线路的快照，才报告检查时间，否则老老实实给 null。
+                "primary", line.primary,
+                "lastCheckedAt", latestSnapshotForLine(line.lineId).map(s -> string(s.checkedAt)).orElse(null),
+                "sortOrder", line.sortOrder);
     }
 
     private Map<String, Object> snapshotView(SnapshotRecord snapshot) {
@@ -1811,6 +1842,16 @@ class TestStatusCollector {
 }
 
 class TestAuthContextProvider {
+    private final org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver;
+
+    TestAuthContextProvider() {
+        this(null);
+    }
+
+    TestAuthContextProvider(org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver) {
+        this.sessionResolver = sessionResolver;
+    }
+
     private boolean failUnavailable;
     private boolean failTimeout;
     private boolean failIncompatible;
@@ -1851,9 +1892,29 @@ class TestAuthContextProvider {
         }
         if (authorization == null || authorization.isBlank()) throw new ServerStatusException(41000, HttpStatus.UNAUTHORIZED, "not authenticated");
         if (!authorization.startsWith("Bearer ")) throw new ServerStatusException(41003, HttpStatus.UNAUTHORIZED, "invalid token format");
-        AuthUser user = users.get(authorization.substring("Bearer ".length()));
-        if (user == null) throw new ServerStatusException(41001, HttpStatus.UNAUTHORIZED, "invalid session");
-        return user;
+        String token = authorization.substring("Bearer ".length());
+        // 测试桩 token 优先：既有用例全靠它们造角色，不能被真实会话挤掉。
+        AuthUser stub = users.get(token);
+        if (stub != null) return stub;
+        AuthUser real = resolveRealSession(authorization);
+        if (real != null) return real;
+        throw new ServerStatusException(41001, HttpStatus.UNAUTHORIZED, "invalid session");
+    }
+
+    /**
+     * 真实登录会话（ses_* token）。解析失败返回 null，错误码由本模块决定（41001），
+     * 与 core.AuthSessionResolver「解析器不抛异常」的契约一致。
+     */
+    private AuthUser resolveRealSession(String authorization) {
+        if (sessionResolver == null) return null;
+        cn.beiming.core.AuthSessionResolver resolver = sessionResolver.getIfAvailable();
+        if (resolver == null) return null;
+        cn.beiming.core.AuthSessionResolver.ResolvedSession resolved = resolver.resolve(authorization);
+        if (resolved == null) return null;
+        Set<String> roles = new LinkedHashSet<>();
+        if (resolved.role() != null && !resolved.role().isBlank()) roles.add(resolved.role());
+        if (roles.isEmpty()) roles.add("USER");
+        return new AuthUser(resolved.userId(), resolved.userId(), roles, "ACTIVE");
     }
 
     void failNextCurrentUnavailable() {
