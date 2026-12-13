@@ -772,6 +772,13 @@ class ServerStatusStore {
         List<Map<String, Object>> lineItems = publicLineRecords(Map.of()).stream().map(this::publicLineView).toList();
         if (snapshots.isEmpty()) degradeReasons.add("NO_RECENT_SNAPSHOT");
         if (lineItems.stream().anyMatch(line -> "DEGRADED".equals(line.get("status")))) degradeReasons.add("PARTIAL_LINE_FAILURE");
+        // 探过但一条都没通：状态页必须能说出这句话，别让访客以为只是还没采集
+        boolean probeHappened = !snapshots.isEmpty();
+        boolean anyReachable = instances.stream().anyMatch(item ->
+                        "ONLINE".equals(item.get("status")) || "DEGRADED".equals(item.get("status")))
+                || lineItems.stream().anyMatch(line ->
+                        "AVAILABLE".equals(line.get("status")) || "DEGRADED".equals(line.get("status")));
+        if (probeHappened && !instances.isEmpty() && !anyReachable) degradeReasons.add("NO_REACHABLE_TARGET");
         Map<String, Object> primaryInstance = instances.stream().filter(item -> Boolean.TRUE.equals(sourceByInstance(String.valueOf(item.get("instanceId"))).primary)).findFirst().orElse(instances.isEmpty() ? null : instances.getFirst());
         Map<String, Object> primaryLine = lineItems.stream().filter(item -> Boolean.TRUE.equals(lines.get(String.valueOf(item.get("lineId"))).primary)).findFirst().orElse(lineItems.isEmpty() ? null : lineItems.getFirst());
         String overall = overallStatus(instances, lineItems);
@@ -1488,6 +1495,122 @@ class ServerStatusStore {
         audits.add(new AuditRecord("audit-" + (++sequence), RequestIdFilter.currentRequestId(), actor.userId, actor.roles.iterator().next(), targetType, targetId, action, reason, "SUCCESS", now()));
     }
 
+    /** 未在 checkTarget 里写端口的线路，按 Minecraft 默认端口处理。 */
+    private static final int DEFAULT_MINECRAFT_PORT = 25565;
+
+    /**
+     * 自动探测一轮：遍历所有「已启用」的 Minecraft 采集源，用真实协议问一遍，如实落快照。
+     *
+     * 2026-12-13：此前线路状态只能人工填，公开页的「最近检查」还是拿 updatedAt 冒充的。
+     * 探测主体是**采集源**而不是线路——快照的可见性要求它的 instanceId 能找到一个启用中的源
+     * （见 publicSnapshotVisible），挂在源上才看得见。同目标的线路跟着更新状态，
+     * 线路是访客看的公开入口，源是内部采集口径。
+     *
+     * 规矩：探测失败绝不当成离线——解析失败、超时、协议不匹配都落 UNKNOWN，
+     * 只有 TCP 被明确拒绝才落 UNAVAILABLE；拿不到的人数一律 0、延迟一律 null，不编。
+     * 自动探测不是人工操作，不写审计，但必须留下可追溯的快照。
+     */
+    Map<String, Object> probeAllSources(int timeoutMs, int retentionPerLine) {
+        List<Map<String, Object>> probes = new ArrayList<>();
+        int succeeded = 0;
+        int failed = 0;
+        for (StatusSourceRecord source : new ArrayList<>(sources.values())) {
+            if (!"ENABLED".equals(source.configStatus) || !"MINECRAFT_PING".equals(source.sourceType)) {
+                continue;
+            }
+            String rawTarget = source.target;
+            String host = MinecraftStatusProbe.parseHost(rawTarget);
+            int port = MinecraftStatusProbe.parsePort(rawTarget, DEFAULT_MINECRAFT_PORT);
+            ProbeResult result = MinecraftStatusProbe.probe(host, port, timeoutMs);
+
+            LineRecord matchedLine = lines.values().stream()
+                    .filter(line -> line.checkTarget != null
+                            && rawTarget != null
+                            && line.checkTarget.trim().equalsIgnoreCase(rawTarget.trim()))
+                    .findFirst()
+                    .orElse(null);
+            String lineId = matchedLine == null ? null : matchedLine.lineId;
+
+            // 两套口径不能混：实例状态是 ONLINE/DEGRADED/OFFLINE/UNKNOWN，
+            // 线路状态是 AVAILABLE/DEGRADED/UNAVAILABLE/UNKNOWN。以前全写线路口径，
+            // 结果 publicInstanceView 拿快照 status 当实例状态，永远认不出 ONLINE。
+            String lineStatus = result.status;
+            String instanceStatus = toInstanceStatus(lineStatus);
+            SnapshotRecord snapshot = new SnapshotRecord(
+                    "snap-probe-" + (++sequence),
+                    source.sourceId,
+                    source.instanceId,
+                    lineId,
+                    "SCHEDULED",
+                    instanceStatus,
+                    lineStatus,
+                    result.version,
+                    result.motd,
+                    result.onlinePlayers,
+                    result.maxPlayers,
+                    result.latencyMs,
+                    result.latencyMs,
+                    now(),
+                    !result.succeeded());
+            snapshots.put(snapshot.snapshotId, snapshot);
+            if (matchedLine != null) {
+                matchedLine.currentStatus = lineStatus;
+                matchedLine.latencyMs = result.latencyMs;
+                matchedLine.updatedAt = now();
+            }
+            if (result.succeeded()) {
+                succeeded++;
+            } else {
+                failed++;
+            }
+            probes.add(mapOf(
+                    "sourceId", source.sourceId,
+                    "lineId", lineId,
+                    "target", host + ":" + port,
+                    "status", result.status,
+                    "failureKind", result.failureKind,
+                    "onlinePlayers", result.onlinePlayers,
+                    "maxPlayers", result.maxPlayers,
+                    "latencyMs", result.latencyMs));
+        }
+        trimSnapshots(retentionPerLine);
+        if (!probes.isEmpty()) {
+            persistSnapshot();
+        }
+        return mapOf("probed", probes.size(), "succeeded", succeeded, "failed", failed, "probes", probes);
+    }
+
+    /** 线路口径 → 实例口径，只是换名字，判定含义一模一样。 */
+    private static String toInstanceStatus(String lineStatus) {
+        return switch (lineStatus == null ? "UNKNOWN" : lineStatus) {
+            case "AVAILABLE" -> "ONLINE";
+            case "UNAVAILABLE" -> "OFFLINE";
+            case "DEGRADED" -> "DEGRADED";
+            default -> "UNKNOWN";
+        };
+    }
+
+    /** 快照不能无限长：每条线路只留最近 N 条，超出按时序丢掉最旧的。 */
+    private void trimSnapshots(int retentionPerLine) {
+        if (retentionPerLine <= 0) {
+            return;
+        }
+        Map<String, List<SnapshotRecord>> byLine = new LinkedHashMap<>();
+        for (SnapshotRecord snapshot : snapshots.values()) {
+            String key = snapshot.lineId == null ? "" : snapshot.lineId;
+            byLine.computeIfAbsent(key, ignored -> new ArrayList<>()).add(snapshot);
+        }
+        Set<String> keep = new LinkedHashSet<>();
+        for (List<SnapshotRecord> group : byLine.values()) {
+            group.sort(Comparator.comparing((SnapshotRecord snapshot) -> snapshot.checkedAt).reversed());
+            int limit = Math.min(group.size(), retentionPerLine);
+            for (int i = 0; i < limit; i++) {
+                keep.add(group.get(i).snapshotId);
+            }
+        }
+        snapshots.keySet().retainAll(keep);
+    }
+
     private void persistSnapshot() {
         persistence.persistSnapshot(new ArrayList<>(sources.values()), new ArrayList<>(lines.values()), new ArrayList<>(snapshots.values()), new ArrayList<>(outages.values()), new ArrayList<>(refreshRecords));
     }
@@ -1527,11 +1650,36 @@ class ServerStatusStore {
         return snapshots.values().stream().map(snapshot -> snapshot.checkedAt).max(Instant::compareTo).orElse(null);
     }
 
+    /**
+     * 整体状态必须由「真的有谁探通了」决定，不能只看列表非空。
+     *
+     * 2026-12-13 真机抓到：5 条线路全都 UNKNOWN，overview 却报 ONLINE —— 原实现末行是
+     * `return instances.isEmpty() ? "UNKNOWN" : "ONLINE"`，只要实例列表有内容就算在线。
+     * 那等于替服务器宣布「活着」，而且是当着访客的面。
+     *
+     * 现在的判定：有明确在线（实例 ONLINE / 线路 AVAILABLE）才算 ONLINE；
+     * 有明确不可用但没有在线就是 OFFLINE；全部落在 UNKNOWN 就是 UNKNOWN。
+     */
     private String overallStatus(List<Map<String, Object>> instances, List<Map<String, Object>> lines) {
-        if (instances.isEmpty() && snapshots.isEmpty()) return "UNKNOWN";
-        if (instances.stream().anyMatch(item -> "OFFLINE".equals(item.get("status")))) return "OFFLINE";
-        if (instances.stream().anyMatch(item -> "DEGRADED".equals(item.get("status"))) || lines.stream().anyMatch(item -> "DEGRADED".equals(item.get("status")))) return "DEGRADED";
-        return instances.isEmpty() ? "UNKNOWN" : "ONLINE";
+        if (instances.isEmpty() && lines.isEmpty()) {
+            return "UNKNOWN";
+        }
+        long online = instances.stream().filter(item -> "ONLINE".equals(item.get("status"))).count()
+                + lines.stream().filter(item -> "AVAILABLE".equals(item.get("status"))).count();
+        long degraded = instances.stream().filter(item -> "DEGRADED".equals(item.get("status"))).count()
+                + lines.stream().filter(item -> "DEGRADED".equals(item.get("status"))).count();
+        long offline = instances.stream().filter(item -> "OFFLINE".equals(item.get("status"))).count()
+                + lines.stream().filter(item -> "UNAVAILABLE".equals(item.get("status"))).count();
+        if (online > 0) {
+            return (degraded > 0 || offline > 0) ? "DEGRADED" : "ONLINE";
+        }
+        if (degraded > 0) {
+            return "DEGRADED";
+        }
+        if (offline > 0) {
+            return "OFFLINE";
+        }
+        return "UNKNOWN";
     }
 
     private Long uptimeSeconds(Map<String, Object> primaryInstance) {
@@ -1739,7 +1887,15 @@ class ServerStatusStore {
     }
 
     private String slug(String text) {
-        return text.toLowerCase().replaceAll("[^a-z0-9]+", "-").replaceAll("(^-|-$)", "");
+        String base = text.toLowerCase().replaceAll("[^a-z0-9]+", "-").replaceAll("(^-|-$)", "");
+        if (base.isEmpty()) {
+            // 2026-12-13：纯中文（或纯符号）的名字，正则会把全部字符吃掉，
+            // 生成出空后缀 —— 于是「可达实例」和「不可达实例」都叫 src-，
+            // 后者静默覆盖前者，采集源凭空少一个且没有任何报错。
+            // 空后缀时用名字哈希兜底：同一个名字稳定得到同一个 ID，不同名字不会撞。
+            base = "n" + Integer.toUnsignedString(text.hashCode(), 16);
+        }
+        return base;
     }
 
     private String fingerprint(Map<String, Object> body) {

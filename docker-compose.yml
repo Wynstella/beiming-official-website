@@ -26,6 +26,9 @@ services:
       SPRING_AUTOCONFIGURE_EXCLUDE: ""
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/beiming
       SPRING_FLYWAY_ENABLED: "true"
+      # 2026-12-13：线路自动探测默认关闭（否则拿主类当配置类的单元测试会打外网），
+      # 只在真实部署里显式打开。关掉这个，状态页会退回「地址已公布 · 实时状态待采集」。
+      SERVER_STATUS_PROBE_ENABLED: "true"
     ports:
       # 8135 在 2026-12-02 重启后落进了 Windows 保留段 8113-8212，映射报
       # "bind: An attempt was made to access a socket in a way forbidden by its access permissions"。

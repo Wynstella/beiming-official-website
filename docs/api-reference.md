@@ -738,6 +738,28 @@ PostgreSQL 是 `content` 正式持久化验收依据。成功写接口必须经 
 
 `PATCH /admin/sources/{sourceId}/disable` 和 `PATCH /admin/sources/{sourceId}/enable` 必须带 `reason`，成功分别记录 `SERVER_STATUS_SOURCE_DISABLED` 和 `SERVER_STATUS_SOURCE_ENABLED`。`POST /admin/sources/{sourceId}/refresh` 必须带 `reason`，可带 `idempotencyKey`，只允许刷新 `ENABLED` 来源；同一来源同一时刻只允许一个刷新请求，未带幂等键的手动刷新在 10 分钟冷却期内返回 `409/43512`。刷新成功写入 `server_status_snapshots`，返回快照字段并记录 `SERVER_STATUS_SOURCE_REFRESHED`。采集器不可用、超时和结构不兼容分别返回 `502/46510`、`504/46511` 和 `502/46512`，快照写入失败返回 `500/51502`。
 
+### 线路自动探测与状态判定（2026-12-13 新增）
+
+线路状态不能靠人工填，也不能拿记录更新时间冒充。后端按固定间隔对所有 `publicVisible=true` 且 `configStatus=ENABLED` 的线路执行真实探测，探测结果写入 `server_status_snapshots`（`source=SCHEDULED`）并回写线路的 `currentStatus`、`latencyMs`、`updatedAt`。
+
+**探测目标**：取自线路的 `checkTarget`，支持 `host` 或 `host:port` 两种写法；只写 `host` 时使用 Minecraft 默认端口 `25565`。禁止在文档或实现里臆造端口——端口由 `checkTarget` 显式表达。
+
+**探测协议**：Minecraft Server List Ping（1.7 及以上协议）。先发 Handshake（protocolVersion、host、port、nextState=1），再发 Status Request，读取 Status Response 的 `version.name`、`players.online`、`players.max`、`description` 和往返耗时。实现必须是纯标准库 TCP，不引入新的运行时依赖，不依赖游戏内统计插件。
+
+**状态判定**：探测成功且字段完整记为 `AVAILABLE`；探测成功但缺少版本或人数、或响应耗时超过阈值记为 `DEGRADED`；TCP 连接被明确拒绝（RST）记为 `UNAVAILABLE`；域名解析失败、连接超时、协议不匹配、只读到部分数据记为 `UNKNOWN`，**不得记为 `UNAVAILABLE`**。
+
+**关键约束**：解析失败和超时只能代表「我们不知道」，不代表服务器离线。线路在从未成功探测过之前必须保持 `UNKNOWN`，公开页面按 `UNKNOWN` 走未知态文案，不得对访客断言服务器不可用。探测失败不得写入任何伪造的人数、版本或延迟，`onlinePlayers`、`maxPlayers` 缺省为 `0`，`latencyMs` 缺省为 `null`。
+
+**状态口径两套，不许混用**：实例状态是 `ONLINE`、`DEGRADED`、`OFFLINE`、`UNKNOWN`；线路状态是 `AVAILABLE`、`DEGRADED`、`UNAVAILABLE`、`UNKNOWN`。快照同时记录两份（`status` 为实例口径、`lineStatus` 为线路口径），`GET /instances` 取前者、`GET /lines` 取后者。把线路口径写进实例字段会导致实例永远认不出 `ONLINE`（2026-12-13 修正）。
+
+**整体状态判定**：`GET /overview` 的 `overallStatus` 必须由「真的探通了什么」决定，不能只看列表非空。规则是——有任一实例 `ONLINE` 或线路 `AVAILABLE` 才算 `ONLINE`；若同时存在 `DEGRADED` 或 `UNAVAILABLE` 则降为 `DEGRADED`；没有在线但有 `DEGRADED` 记 `DEGRADED`；没有在线也没有降级但有 `UNAVAILABLE`/`OFFLINE` 记 `OFFLINE`；其余（含全部 `UNKNOWN`）记 `UNKNOWN`。**只要一条都没探通，整体必须是 `UNKNOWN`**——曾出现全部线路 `UNKNOWN` 而 `overallStatus` 报 `ONLINE`，等于替服务器向访客宣布「活着」（2026-12-13 修正，见 `ServerStatusProbeFlowTest`）。
+
+**降级原因**：`degradeReasons` 至少支持 `NO_RECENT_SNAPSHOT`（从未有过快照）、`NO_REACHABLE_TARGET`（探测跑过但一条都没通）、`PARTIAL_LINE_FAILURE`（存在 `DEGRADED` 线路）。前端据此区分「还没采集」和「采了但连不上」，两种情况的文案不能一样。
+
+**资源 ID 生成**：来源与线路的 ID 由名称派生。名称里不含 ASCII 字母数字时（例如纯中文），派生结果为空，**必须用名称哈希兜底**，否则不同名称会塌成同一个 ID 并静默覆盖（2026-12-13 修正）。
+
+**调度约束**：单轮探测对所有线路串行或小并发执行，单条超时必须有上限，不得让一条挂死线路拖垮整轮；单轮总耗时有上限，超过则终止本轮并记录降级原因。探测不修改线路的 `configStatus`、`publicVisible`、`primary` 等人工配置字段，也不写入审计（自动探测不是人工操作），但必须在 `server_status_snapshots` 留下可追溯记录。手动刷新（`POST /admin/sources/{sourceId}/refresh`）与自动探测互不影响，手动刷新仍然写审计和 `refresh_records`。
+
 后台线路接口包括 `GET /admin/lines`、`POST /admin/lines`、`PATCH /admin/lines/{lineId}`、`PATCH /admin/lines/{lineId}/disable` 和 `PATCH /admin/lines/{lineId}/enable`。`GET /admin/lines` 支持 `page`、`pageSize`、`keyword`、`configStatus`、`currentStatus`、`publicVisible` 和 `sort`，`sort` 可为 `createdAt_desc`、`updatedAt_desc`、`sortOrder_asc` 和 `name_asc`。后台线路字段包括公开线路字段以及 `checkTarget`、`configStatus`、`currentStatus`、`publicVisible`、`primary`、`adminNote`、`createdBy`、`updatedBy`、`createdAt` 和 `updatedAt`。
 
 `POST /admin/lines` 请求字段包括 `name`、`entryAddress`、`checkTarget`、`description`、`publicVisible`、`primary`、`sortOrder`、`adminNote`、`reason` 和 `idempotencyKey`，成功返回 `201`，默认 `configStatus=ENABLED`、`currentStatus=UNKNOWN`，记录 `SERVER_STATUS_LINE_CREATED`。未归档线路 `entryAddress` 冲突返回 `409/43511`。`PATCH /admin/lines/{lineId}` 允许修改 `name`、`entryAddress`、`checkTarget`、`description`、`publicVisible`、`primary`、`sortOrder` 和 `adminNote`，必须带 `reason`，成功记录 `SERVER_STATUS_LINE_UPDATED`。**本段列出的每个字段都必须在实现里真正落库**：曾出现 `primary`、`adminNote` 只写在文档、代码未处理，接口返回 `200 success` 而实际未变更（2026-12-13 修正，见 `ServerStatusPatchFieldCoverageTest`）。线路不存在返回 `404/43501`，终态或非法流转返回 `409/43510`。禁用和启用接口成功分别记录 `SERVER_STATUS_LINE_DISABLED` 和 `SERVER_STATUS_LINE_ENABLED`。

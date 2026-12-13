@@ -146,3 +146,14 @@ material:
 online-map:
   test-controls:
     enabled: ${portal-core.test-controls.enabled:false}
+
+server-status:
+  probe:
+    # 2026-12-13：线路状态必须量出来。关掉这个开关，状态页会退回「实时状态待采集」。
+    # 默认关闭是刻意的：有几个测试类拿 UnifiedBackendServiceApplication 当配置类，
+    # 只要这里默认 true，它们就会在单元测试里打出外网探测。生产由 docker-compose 显式打开。
+    enabled: ${SERVER_STATUS_PROBE_ENABLED:false}
+    initial-delay-ms: 20000
+    interval-ms: ${SERVER_STATUS_PROBE_INTERVAL_MS:60000}
+    timeout-ms: ${SERVER_STATUS_PROBE_TIMEOUT_MS:3000}
+    retention-per-line: 200
