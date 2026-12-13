@@ -3328,3 +3328,29 @@ D6 高风险操作与审批、D7 六个扩展模块控制台、D8 站内私信�
 **D10 内容侧还剩两件需要花蝉给数据（不是代码问题）**
 1. 线路空态：`server_status_lines` 0 行。前端已有「还没有可用的线路」空态，真线路（名称/地址/端口/类型）要花蝉给，后台录入后自动出现。
 2. 资源不可下载：公开资源列表现在 16 条**全是演示/验收数据**（Auth Doc、Future Pack、验收资源v2 这些英文演示名）。这是官网最难看的一处——访客打开资源页看到的是测试数据。要么给真实下载入口，要么下架演示数据；删数据属高风险操作，等花蝉点头再动。
+
+## 2026-12-13（晚）· 花蝉给的 5 条真服务器线路已入库 / server-status 三个真 bug
+
+花蝉 19:03 发来「北冥服务器公网地址列表」5 条双栈域名，要求能看到。入库前先撞到三个真 bug，全部修掉：
+
+1. **server-status 后台接口只认测试桩令牌**。`TestAuthContextProvider` 里只有 `owner-token`/`admin-token` 这些硬编码键，真实登录签发的 `ses_*` 一律 `401/41001 invalid session` —— 所以线路**根本录不进去**，状态页永远 `lines: []`。按 content/resource 的既有范式改成「桩优先、`core.AuthSessionResolver` 兜底」。
+2. **`PATCH /admin/lines` 和 `/admin/sources` 漏实现字段**。API 文档写着能改 `primary`/`adminNote`（source 还有 `startedAt`），代码一个都没处理，接口返回 `200 success` 而库里没变。第一次把首屏入口从地址1挪到地址4时就是这么「假成功」的。
+3. **`lastCheckedAt` 拿 `updatedAt` 冒充**。线路从没探测过，公开线路表却显示一个刚过去的「最近检查」时间，访客会读成「刚查过，正常」。改成只有真存在该线路快照才有值，否则 `null`（页面显示 `—`）。
+
+**录入结果**（`server_status_lines`，全部 `publicVisible=true`、`currentStatus=UNKNOWN` 不人工判定）：
+
+| lineId | 名称 | 入口 | primary |
+|---|---|---|---|
+| `line-v4-mc-1-beiming-games` | 地址1 · 未找到对应 MC 服务器 | v4.mc-1.beiming.games | false |
+| `line-v4-mc-2-beiming-games` | 地址2 | v4.mc-2.beiming.games | false |
+| `line-v4-mc-3-beiming-games` | 地址3 | v4.mc-3.beiming.games | false |
+| `line-v4-mc-4-beiming-games` | 地址4 | v4.mc-4.beiming.games | **true** |
+| `line-v4-mc-5-beiming-games` | 地址5 | v4.mc-5.beiming.games | false |
+
+首屏入口设成地址4（愚者）的理由：5 条里只有它有实时在线数据（0/20、TPS 20.0、5.7ms）；地址1 上游自己判定「未找到对应MC服务器」，绝不能当首屏入口。IPv6 域名写进各条 `description`，端口花蝉没给，`checkTarget` 只写域名没编端口。
+
+**前端同步改了「未知 ≠ 离线」**：线路有了但采集器没接，`overallStatus` 是 `UNKNOWN`。原来首页直接写「当前离线」，等于对访客断言服挂了。现在分三态：`statusKnown=false` → 「地址已公布 · 实时状态待采集」+ 赭黄点；已知离线才写「当前离线」+ 朱红点。首屏地址也从「在线优先 else 第一条」改成「`primary` → 在线 → 第一条」。
+
+**验收**：后端全量见下节；前端 95 文件 / 477 用例串行全绿（并行下 3 条 jsdom 超时假红，单跑 22/22 过）；`npm run build` 过；三容器 healthy；容器内实拍首页与状态页，5 条线路在表、状态「未知」、最近检查「—」。
+
+**遗留**：采集器（真实 MC ping）仍未接入，线路状态只能停在 UNKNOWN，在线玩家名单同样拿不到。这是「统计插件之后装」那条的口子，不是这轮的 bug。
