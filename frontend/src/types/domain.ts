@@ -50,6 +50,11 @@ export interface ServerStatusSummary {
    * 两种情况在页面上分开说：未知 → 「暂无实时数据」，已知离线 → 「当前离线」。
    */
   statusKnown?: boolean
+  /**
+   * 后端给的降级原因。`NO_REACHABLE_TARGET` 表示探测跑过、但一条线路都没连上——
+   * 这和「还没开始采集」是两件事，页面不能说成同一句。
+   */
+  degradeReasons?: string[]
 }
 
 /** 线路摘要，状态卡片内线路列表用 */

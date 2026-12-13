@@ -111,6 +111,26 @@ describe('HomePage 首页', () => {
     expect(screen.queryByText('当前离线')).not.toBeInTheDocument()
   })
 
+  // 2026-12-13：探测跑过、但一条线路都没连上。这跟「还没开始采集」是两件事，
+  // 页面不能糊成同一句「待采集」，也不能升级成「当前离线」——我们并不知道它挂没挂。
+  it('探测跑过但一条没通时写「无法确认状态」', async () => {
+    pub.getServerOverview.mockImplementation(async () => ({
+      online: false,
+      playerCount: 0,
+      maxPlayers: 0,
+      version: '',
+      motd: '',
+      statusKnown: false,
+      degradeReasons: ['NO_REACHABLE_TARGET'],
+      lines: [{ address: 'v4.mc-4.beiming.games', online: false }],
+    }))
+    renderPage()
+    await waitFor(() => expect(screen.getByText('v4.mc-4.beiming.games')).toBeInTheDocument())
+    expect(screen.getByText('无法确认状态 · 探测未连通')).toBeInTheDocument()
+    expect(screen.queryByText('地址已公布 · 实时状态待采集')).not.toBeInTheDocument()
+    expect(screen.queryByText('当前离线')).not.toBeInTheDocument()
+  })
+
   it('有快照且离线时才写「当前离线」', async () => {
     pub.getServerOverview.mockImplementation(async () => ({
       online: false,

@@ -323,6 +323,8 @@ export const getServerOverview = async () => {
     lines: (overview.lines ?? []).map(mapLine),
     // UNKNOWN = 还没有任何快照，不知道服在不在线；不能当成「离线」展示给访客。
     statusKnown: typeof overallStatus === 'string' && overallStatus !== 'UNKNOWN',
+    // 探测跑过但一条没通，和「还没采集」是两件事。原样透传，让页面自己说清楚。
+    degradeReasons: Array.isArray(overview.degradeReasons) ? overview.degradeReasons : [],
   } satisfies ServerStatusSummary
 }
 export const getServerInstances = () => get<unknown>(ep.serverStatus.instances())
