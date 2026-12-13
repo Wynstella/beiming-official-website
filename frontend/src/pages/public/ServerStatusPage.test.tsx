@@ -81,10 +81,17 @@ const getServerSnapshots = vi.fn(async (_params?: Record<string, unknown>) => ({
   pageSize: 10,
   total: 0,
 }))
+const getServerOutages = vi.fn(async (_params?: Record<string, unknown>) => ({
+  items: [] as Record<string, unknown>[],
+  page: 1,
+  pageSize: 10,
+  total: 0,
+}))
 
 vi.mock('../../api/modules/public', () => ({
   getServerStatusOverview: () => getServerStatusOverview(),
   getServerSnapshots: (params?: Record<string, unknown>) => getServerSnapshots(params),
+  getServerOutages: (params?: Record<string, unknown>) => getServerOutages(params),
 }))
 
 import { ServerStatusPage } from './ServerStatusPage'
@@ -101,6 +108,7 @@ describe('服务器状态', () => {
   beforeEach(() => {
     getServerStatusOverview.mockClear()
     getServerSnapshots.mockClear()
+    getServerOutages.mockClear()
     getServerStatusOverview.mockResolvedValue(emptyOverview)
   })
 
@@ -168,5 +176,61 @@ describe('服务器状态', () => {
     expect(await screen.findByText('仅显示部分（共 15 人）')).toBeTruthy()
     expect(screen.queryByText('玩家13')).toBeNull()
     expect(screen.getByText(/玩家1、/)).toBeTruthy()
+  })
+
+  it('历史快照按真实字段渲染：时间、实例名、状态、人数', async () => {
+    getServerSnapshots.mockImplementation(async () => ({
+      items: [
+        {
+          snapshotId: 'snap-1', instanceId: 'inst-1', status: 'ONLINE',
+          onlinePlayers: 3, maxPlayers: 20, latencyMs: 12,
+          checkedAt: '2026-12-13T16:53:45.627Z', degraded: false,
+        },
+      ],
+      page: 1, pageSize: 10, total: 1,
+    }) as never)
+
+    renderPage()
+    await screen.findByText('状态未知')
+    fireEvent.click(screen.getByRole('button', { name: '查看历史快照' }))
+
+    // 字段名读错时会显示成「— · UNKNOWN · 在线 0」，这三条断言就是抓这个的
+    expect(await screen.findByText('ONLINE')).toBeTruthy()
+    expect(screen.getByText('3/20')).toBeTruthy()
+    expect(screen.getByText('12ms')).toBeTruthy()
+    expect(screen.queryByText(/— · UNKNOWN/)).toBeNull()
+  })
+
+  it('过往事故要单独展开才请求，空列表时说明「不是一切正常」', async () => {
+    renderPage()
+    await screen.findByText('状态未知')
+    expect(getServerOutages).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: '查看过往事故' }))
+    await waitFor(() => expect(getServerOutages).toHaveBeenCalledWith({ page: 1, pageSize: 10 }))
+    expect(await screen.findByText(/还没有记录过事故/)).toBeTruthy()
+  })
+
+  it('有事故时列出标题、严重度、状态与恢复时间', async () => {
+    getServerOutages.mockImplementation(async () => ({
+      items: [
+        {
+          outageId: 'outage-1', title: '主世界掉线', publicMessage: '正在排查',
+          status: 'RESOLVED', severity: 'HIGH',
+          startedAt: '2026-12-10T10:00:00Z', resolvedAt: '2026-12-10T11:30:00Z',
+        },
+      ],
+      page: 1, pageSize: 10, total: 1,
+    }) as never)
+
+    renderPage()
+    await screen.findByText('状态未知')
+    fireEvent.click(screen.getByRole('button', { name: '查看过往事故' }))
+
+    expect(await screen.findByText('主世界掉线')).toBeTruthy()
+    expect(screen.getByText('高')).toBeTruthy()
+    expect(screen.getByText('已恢复')).toBeTruthy()
+    expect(screen.getByText('正在排查')).toBeTruthy()
+    expect(screen.getByText(/恢复于/)).toBeTruthy()
   })
 })

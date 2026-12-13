@@ -15,7 +15,8 @@ import { TimeDisplay } from '../../components/data-display/TimeDisplay'
 import { Seal } from '../../components/common/Seal'
 import { InkStroke } from '../../components/common/InkStroke'
 import { useRequest } from '../../hooks/useRequest'
-import { getServerSnapshots, getServerStatusOverview } from '../../api/modules/public'
+import type { StatusOutage, StatusSnapshot } from '../../api/modules/public'
+import { getServerOutages, getServerSnapshots, getServerStatusOverview } from '../../api/modules/public'
 import { describeApiError } from '../../api/errorMessages'
 import type { ServerStatusOverview, ServerInstanceSummary, ServerLineSummary } from '../../types/domain'
 import type { PageResult } from '../../types/api'
@@ -57,6 +58,13 @@ const SEVERITY_LABEL: Record<string, string> = {
   MEDIUM: '中',
   HIGH: '高',
   CRITICAL: '严重',
+}
+
+/** 事故状态。后端 publicOutages 只放行 OPEN / ACKNOWLEDGED / RESOLVED 三种。 */
+const OUTAGE_STATUS_LABEL: Record<string, string> = {
+  OPEN: '未处理',
+  ACKNOWLEDGED: '已知悉',
+  RESOLVED: '已恢复',
 }
 
 const DEGRADE_REASON: Record<string, string> = {
@@ -134,12 +142,27 @@ function InstanceCard({ instance }: { instance: ServerInstanceSummary }) {
 export function ServerStatusPage() {
   const { data, loading, error, run } = useRequest<ServerStatusOverview>()
   const { data: snapshots, loading: snapshotsLoading, error: snapshotsError, run: runSnapshots } =
-    useRequest<PageResult<Record<string, unknown>>>()
+    useRequest<PageResult<StatusSnapshot>>()
   const [showHistory, setShowHistory] = useState(false)
+  const { data: outageHistory, loading: outageLoading, error: outageError, run: runOutages } =
+    useRequest<PageResult<StatusOutage>>()
+  const [showOutages, setShowOutages] = useState(false)
 
   useEffect(() => {
     run(() => getServerStatusOverview())
   }, [run])
+
+  /**
+   * 过往事故。`GET /server-status/outages` 是公开接口（实调 200），
+   * 返回 outageId/title/publicMessage/status/severity/startedAt/resolvedAt，
+   * 已按 startedAt 倒序。这里不画 90 天热力条 —— 快照只有两小时量、全是 UNKNOWN，
+   * 画出来是假的；等真探测接上再说。
+   */
+  const toggleOutages = () => {
+    const next = !showOutages
+    setShowOutages(next)
+    if (next && !outageHistory) runOutages(() => getServerOutages({ page: 1, pageSize: 10 }))
+  }
 
   const toggleHistory = () => {
     const next = !showHistory
@@ -324,6 +347,77 @@ export function ServerStatusPage() {
             )}
           </section>
 
+          <section className="mb-6 border-t border-rim pt-4">
+            <button
+              type="button"
+              onClick={toggleOutages}
+              className="text-xs text-ochre hover:text-indigo"
+              aria-expanded={showOutages}
+            >
+              {showOutages ? '收起过往事故' : '查看过往事故'}
+            </button>
+            {showOutages && (
+              <div className="mt-3">
+                {outageLoading && <LoadingState text="正在读取事故记录…" />}
+                {!outageLoading && outageError && (
+                  <ErrorState
+                    message="事故记录暂时取不到，稍后再试。"
+                    onRetry={() => runOutages(() => getServerOutages({ page: 1, pageSize: 10 }))}
+                  />
+                )}
+                {!outageLoading && !outageError && outageHistory && outageHistory.items.length === 0 && (
+                  <p className="text-xs text-text-muted">
+                    还没有记录过事故。这不是「一切正常」的证明——记录从这台后端部署之后才开始。
+                  </p>
+                )}
+                {!outageLoading && !outageError && outageHistory && outageHistory.items.length > 0 && (
+                  <ul className="space-y-2">
+                    {outageHistory.items.map((outage, index) => {
+                      const severity = outage.severity
+                      const status = outage.status
+                      return (
+                        <li key={outage.outageId || index} className="panel-ink p-3">
+                          <div className="flex flex-wrap items-baseline gap-2">
+                            <span
+                              className={`border px-1.5 py-0.5 text-[10.5px] ${
+                                severity === 'CRITICAL' || severity === 'HIGH'
+                                  ? 'border-cinnabar/50 text-cinnabar'
+                                  : 'border-rim text-text-muted'
+                              }`}
+                            >
+                              {SEVERITY_LABEL[severity] ?? severity}
+                            </span>
+                            <span className="font-display text-sm text-text-primary">
+                              {outage.title || '未命名事故'}
+                            </span>
+                            <span className="text-[11px] text-text-faint">
+                              {OUTAGE_STATUS_LABEL[status] ?? status}
+                            </span>
+                            {outage.startedAt && (
+                              <span className="ml-auto text-[11px] text-text-muted">
+                                <TimeDisplay iso={outage.startedAt} />
+                              </span>
+                            )}
+                          </div>
+                          {outage.publicMessage && (
+                            <p className="mt-1 text-xs leading-relaxed text-text-secondary">
+                              {outage.publicMessage}
+                            </p>
+                          )}
+                          {outage.resolvedAt && (
+                            <p className="mt-1 text-[11px] text-text-faint">
+                              恢复于 <TimeDisplay iso={outage.resolvedAt} />
+                            </p>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+          </section>
+
           <section>
             <button
               onClick={toggleHistory}
@@ -350,13 +444,28 @@ export function ServerStatusPage() {
                 )}
                 {!snapshotsLoading && !snapshotsError && snapshots && snapshots.items.length > 0 && (
                   <ul className="space-y-1">
-                    {snapshots.items.map((snapshot, index) => (
-                      <li key={String(snapshot.snapshotId ?? index)} className="text-xs text-text-secondary">
-                        {String(snapshot.capturedAt ?? snapshot.createdAt ?? '—')} ·{' '}
-                        {String(snapshot.overallStatus ?? 'UNKNOWN')} · 在线{' '}
-                        {String(snapshot.onlinePlayers ?? 0)}
-                      </li>
-                    ))}
+                    {snapshots.items.map((snapshot, index) => {
+                      const instanceName = data?.instances.find((i) => i.instanceId === snapshot.instanceId)?.name
+                        ?? snapshot.instanceId
+                        ?? '未知实例'
+                      return (
+                        <li
+                          key={snapshot.snapshotId || index}
+                          className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-text-secondary"
+                        >
+                          {snapshot.checkedAt ? <TimeDisplay iso={snapshot.checkedAt} /> : <span>—</span>}
+                          <span className="text-text-primary">{instanceName}</span>
+                          <span className={snapshot.status === 'ONLINE' ? 'text-emerald-700' : 'text-text-muted'}>
+                            {snapshot.status}
+                          </span>
+                          <span>
+                            {snapshot.onlinePlayers ?? 0}/{snapshot.maxPlayers ?? 0}
+                          </span>
+                          {typeof snapshot.latencyMs === 'number' && <span>{snapshot.latencyMs}ms</span>}
+                          {snapshot.degraded && <span className="text-ochre">降级</span>}
+                        </li>
+                      )
+                    })}
                   </ul>
                 )}
               </div>

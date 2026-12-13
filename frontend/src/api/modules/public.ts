@@ -400,13 +400,80 @@ export const getServerStatusOverview = async (): Promise<ServerStatusOverview> =
   }
 }
 
-export const getServerOutages = async (params?: Record<string, string | number | boolean | undefined>) => {
-  const page = await get<PageResult<Record<string, unknown>>>(ep.serverStatus.outages(), { params })
-  return page
+/**
+ * 过往事故。后端 `publicOutageView`（2026-12-14 核对）只放这几个字段：
+ * `outageId / title / publicMessage / status / severity / startedAt / resolvedAt / updatedAt`，
+ * 不含 `internalReason`、`adminNote`、`acknowledgedBy`。不要在这些字段上写界面。
+ */
+export interface StatusOutage {
+  outageId: string
+  title: string
+  publicMessage?: string
+  status: string
+  severity: string
+  startedAt?: string
+  resolvedAt?: string
+  updatedAt?: string
 }
 
-export const getServerSnapshots = async (params?: Record<string, string | number | boolean | undefined>) =>
-  get<PageResult<Record<string, unknown>>>(ep.serverStatus.history(), { params })
+export const getServerOutages = async (params?: Record<string, string | number | boolean | undefined>) => {
+  const page = await get<PageResult<Record<string, unknown>>>(ep.serverStatus.outages(), { params })
+  return {
+    ...page,
+    items: (page.items ?? []).map((raw) => ({
+      outageId: String(raw.outageId ?? ''),
+      title: String(raw.title ?? ''),
+      publicMessage: raw.publicMessage == null ? undefined : String(raw.publicMessage),
+      status: String(raw.status ?? 'OPEN'),
+      severity: String(raw.severity ?? 'LOW'),
+      startedAt: raw.startedAt ? String(raw.startedAt) : undefined,
+      resolvedAt: raw.resolvedAt ? String(raw.resolvedAt) : undefined,
+      updatedAt: raw.updatedAt ? String(raw.updatedAt) : undefined,
+    })) as StatusOutage[],
+  }
+}
+
+/**
+ * 历史快照。**字段名和后端对齐过（2026-12-14）**：
+ * 后端 `/server-status/history/snapshots` 每条给的是
+ * `snapshotId / instanceId / lineId / source / status / lineStatus / onlinePlayers /
+ *  maxPlayers / latencyMs / checkedAt / degraded`，
+ * 而页面原来读的是 `capturedAt / overallStatus` —— 两个字段都不存在，
+ * 于是渲染成一排「— · UNKNOWN · 在线 0」，把「字段名错了」伪装成「数据就是这样」。
+ */
+export interface StatusSnapshot {
+  snapshotId: string
+  instanceId?: string
+  lineId?: string
+  source?: string
+  status: string
+  lineStatus?: string
+  onlinePlayers?: number
+  maxPlayers?: number
+  latencyMs?: number
+  checkedAt?: string
+  degraded?: boolean
+}
+
+export const getServerSnapshots = async (params?: Record<string, string | number | boolean | undefined>) => {
+  const page = await get<PageResult<Record<string, unknown>>>(ep.serverStatus.history(), { params })
+  return {
+    ...page,
+    items: (page.items ?? []).map((raw) => ({
+      snapshotId: String(raw.snapshotId ?? ''),
+      instanceId: raw.instanceId ? String(raw.instanceId) : undefined,
+      lineId: raw.lineId ? String(raw.lineId) : undefined,
+      source: raw.source ? String(raw.source) : undefined,
+      status: String(raw.status ?? 'UNKNOWN'),
+      lineStatus: raw.lineStatus ? String(raw.lineStatus) : undefined,
+      onlinePlayers: typeof raw.onlinePlayers === 'number' ? raw.onlinePlayers : undefined,
+      maxPlayers: typeof raw.maxPlayers === 'number' ? raw.maxPlayers : undefined,
+      latencyMs: typeof raw.latencyMs === 'number' ? raw.latencyMs : undefined,
+      checkedAt: raw.checkedAt ? String(raw.checkedAt) : undefined,
+      degraded: raw.degraded === true,
+    })) as StatusSnapshot[],
+  }
+}
 
 // ── 资源 ──
 export const getResources = async (params?: Record<string, string | number | boolean | undefined>) => mapPage(await get<PageResult<BackendResource>>(ep.resource.list(), { params }), mapResource)
