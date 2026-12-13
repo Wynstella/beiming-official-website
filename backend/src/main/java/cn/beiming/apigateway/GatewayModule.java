@@ -676,7 +676,9 @@ class GatewayController {
 
 @Component
 class GatewayState {
-    private static final Instant REGISTERED_AT = Instant.parse("2026-05-29T00:00:00Z");
+    /** 进程启动时刻：路由注册时间应当是「这次部署什么时候起来的」，
+     *  而不是写死的 2026-05-29（写死会让运维页永远显示几个月前注册的路由）。 */
+    private static final Instant REGISTERED_AT = Instant.now();
     private static final List<String> GATEWAY_SELF_APIS = List.of(
             "gateway-health",
             "gateway-ops-summary",

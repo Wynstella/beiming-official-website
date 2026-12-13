@@ -181,7 +181,9 @@ class AdminController {
 class AdminStore {
     /** 仅用于 seed 演示数据的固定时间；任何运行时字段都必须用 nowIso()，不得引用这个常量。 */
     /** 仅 seed() 演示数据使用；运行时不得引用。演示数据的固定时间不该跟着刷成「刚刚」。 */
-    static final String SEED_NOW = "2026-05-22T12:00:00Z";
+    /** 模块索引种子行的索引时间：取模块加载时刻。
+     *  原来写死 2026-05-22，后台「模块健康最后检查时间」会一直停在那一天。 */
+    static final String SEED_NOW = java.time.Instant.now().toString();
 
     /** 运行时真实时间戳（ISO-8601 UTC，带 Z）。健康检查、聚合、设置写入一律用它。 */
     static String nowIso() {

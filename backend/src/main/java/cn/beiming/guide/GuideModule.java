@@ -2111,15 +2111,17 @@ class GuideArticle {
     List<String> externalChannelIds = new ArrayList<>();
     Map<String, Object> maintainer = new LinkedHashMap<>();
     int currentVersion = 1;
-    // 下面这组时间默认值只服务 seed() 演示数据与快照回退兜底；
-    // 新建稿一律由 articleFromBody() 显式覆盖（visibleFrom/visibleUntil/verifiedAt/expiresAt/createdAt/updatedAt）。
-    String visibleFrom = "2026-05-01T00:00:00Z";
-    String visibleUntil = "2026-12-31T00:00:00Z";
-    String verifiedAt = "2026-05-20T00:00:00Z";
-    String expiresAt = "2026-12-31T00:00:00Z";
+    // 时间默认值：新建稿由 articleFromBody() 显式覆盖，但**快照回退**与 seed 会吃到这里的默认值。
+    // 原来写死 visibleUntil/expiresAt = 2026-12-31，元旦一过按 isPublicVisible() 判断，
+    // 所有靠默认值的指南会同时永久不可见 —— 典型的「上限写死 + 下限是当前时间」定时炸弹。
+    // 现在默认值取实例创建时刻：可见期从现在开始、有效期从现在起 365 天。
+    String visibleFrom = java.time.Instant.now().toString();
+    String visibleUntil = java.time.Instant.now().plusSeconds(365L * 24 * 3600).toString();
+    String verifiedAt = java.time.Instant.now().toString();
+    String expiresAt = java.time.Instant.now().plusSeconds(365L * 24 * 3600).toString();
     String publishedAt;
-    String createdAt = "2026-05-20T00:00:00Z";
-    String updatedAt = "2026-05-30T00:00:00Z";
+    String createdAt = java.time.Instant.now().toString();
+    String updatedAt = java.time.Instant.now().toString();
     String deletedAt;
     String adminNote = "internal note";
     String reviewOpinion;

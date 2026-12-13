@@ -1811,8 +1811,10 @@ class ActivityRecord {
     String visibility = "PUBLIC";
     String registrationPolicy = "OPEN";
     String status = "DRAFT";
-    String startAt = "2026-06-01T12:00:00Z";
-    String endAt = "2026-06-01T14:00:00Z";
+    // 默认值取实例创建时刻 +1h/+3h。原来写死 2026-06-01，种子之外任何走到默认值的活动
+    // 一创建就是过去时（状态机、排序、报名窗口全错）。
+    String startAt = java.time.Instant.now().plusSeconds(3600).toString();
+    String endAt = java.time.Instant.now().plusSeconds(10800).toString();
     String registrationOpenAt;
     String registrationCloseAt;
     int capacity = 10;

@@ -3294,3 +3294,27 @@ D6 高风险操作与审批、D7 六个扩展模块控制台、D8 站内私信�
 - `/ops/extensions/:module` 通用列表页：配置在 `pages/ops/extensions/registry.ts`（key/name/base/summaryPath/listPath），列由数据第一行派生，详情抽屉原样展示全部 key-value。**不猜字段名**——六个模块命名各不相同（provider/policy/rule/route/image），强行归一就会编。
 - **硬阻塞（未解决，页面已写明）**：六个模块的业务端点对主后端签发的会话一律 401 `bad token`，因为它们各自带独立鉴权桩（TEST_STUB），只在 health 上公开。要让列表真正可用，必须把六模块的 auth adapter 改成委托 `core.AuthSessionResolver`。这属于横切改造六个稳定模块，需按 AGENTS 先把六个模块的鉴权章节补进 API 文档、再写红测试、再逐模块实现——单独立项，不在 D7 里偷偷改。
 - 测试：扩展页 2 文件 5 例；`src/pages/ops` 合计 14 文件 42 例全绿；`tsc -b --force` 与 `npm run build` 通过。
+
+## 2026-12-13 · D8 站内私信 / D9 在线玩家名单空态
+
+**D8 私信（前后端都通）**
+- 后端 `cn.beiming.dm.DirectMessageModule` 七端点：会话列表、开会话、消息分页、发消息、已读、屏蔽、未读数（路由总数 199 → 206）。
+- 持久化按 notification 的老路子：`DmPersistence` 接口 + `PostgresDmPersistence`（有 `JdbcTemplate` 时）+ `NoopDmPersistence`（H2/无库时），构造时 `hydrate()` 把库里的会话/参与人/消息读回内存。表 `dm_conversations` / `dm_participants` / `dm_messages`。
+- 错误码：给自己发 400/40001、非参与方 403/42001、我屏蔽了对方 409/49501、被对方屏蔽 409/49502、会话不存在 404/49400、未登录 401/41001。**没有** WebSocket：前端 5 秒轮询，`document.hidden` 时暂停；群聊/附件/撤回不做。
+- 前端 `pages/account/MessagesPage.tsx` 两栏（会话列表 + 消息流，Enter 发送），账号中心导航加「私信」，路由 `ROUTES.MESSAGES = '/me/messages'`。
+
+**两个坑（都实测踩过）**
+1. `@ExceptionHandler` 写在普通类里（哪怕标了 `@RestController`）**只对同一个 controller 生效**，DM 抛的错误全变 500。必须 `@RestControllerAdvice`——改成 advice 后 409/49502、401/41001 才按契约返回。
+2. `AuthStore` 是包私有的，集成测试要 `store.reset()/seedOwner/seedUser` 就只能落在 `cn.beiming.auth` 包里；DM 测试文件因此放在 `cn/beiming/auth/DirectMessageDatabaseFlowIntegrationTest.java`，类里照样测 `/api/v1/messages/**`。
+
+**D9 在线玩家名单**
+- `GET /api/v1/server-status/instances/{id}` 增加 `players`（恒 `[]`）与 `playersSupported`（恒 `false`）。名字只能来自 SLP 的 `players.sample`，而仓库里还没有真实采集端（花蝉定「统计插件之后装」），所以接口先按最终形状返回、前端显示「采集端未接入，暂时拿不到名单」，不拿在线人数伪造名单。
+- 前端 `ServerStatusPage` 实例卡加「在线名单」一行；`types/domain.ts` 的 `ServerInstanceSummary` 与 `api/modules/public.ts` 的 mapper 透传这两个字段（公开响应是 Map 拼的，类型不写就会运行时 undefined）。
+
+**D10 数据与假时间收口（本轮）**
+- `GatewayModule.REGISTERED_AT` 2026-05-29 → `Instant.now()`（进程启动时刻）。写死会让运维页永远显示几个月前注册的路由。
+- `AdminModule.SEED_NOW` 2026-05-22 → 加载时刻（模块健康「最后检查时间」不再停在五月）。
+- `ExamModule.NOW` 常量删除，只留 `nowIso()`（收口后 41 处已换完，常量成了没用的定时炸弹）。
+- `GuideArticle` 的 `visibleFrom/visibleUntil/verifiedAt/expiresAt/createdAt/updatedAt` 默认值 → 实例创建时刻（有效期 +365 天）。原来写死 2026-12-31，元旦一过按 `isPublicVisible()` 判断靠默认值的指南会同时永久不可见。
+- `ActivityRecord` 的 `startAt/endAt` 默认值 → 现在 +1h / +3h（原来 2026-06-01，任何走到默认值的活动一创建就是过去时）。
+- 线路空态、资源「暂不可下载」两处前端本来就有对应空态/禁用态，本轮只核对，没改。剩 `calendar/changelog/serverstatus` 里的固定日期都是种子数据，且都有 `seed` 标记，保留。

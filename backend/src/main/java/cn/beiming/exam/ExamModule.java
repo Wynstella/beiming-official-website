@@ -435,9 +435,6 @@ class ExamController {
 class ExamStore implements cn.beiming.core.ExamHandoffResolver {
     /** 交卷通知这类副作用失败必须留痕，否则「通知从没发出去」永远没人发现。 */
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(ExamStore.class);
-    /** 仅保留给演示/种子数据；运行时字段一律走 nowIso()。
-     *  以前 41 处全引用它，考试的开始、保存、提交、批阅时间全停在 2026-05-23T12:00:00Z。 */
-    private static final String NOW = "2026-05-23T12:00:00Z";
     /** 运行时的真实时间戳（UTC 带 Z）。 */
     private static String nowIso() { return java.time.Instant.now().toString(); }
     private static final Set<String> DIRECTIONS = Set.of("REDSTONE", "LATE_GAME", "BUILDING", "GENERAL", "TRAINEE");
