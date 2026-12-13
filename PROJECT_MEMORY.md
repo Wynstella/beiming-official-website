@@ -328,6 +328,23 @@ React 会丢弃本次渲染并立刻用新值重跑，首帧就是正确方向�
 curl -s http://127.0.0.1:<port>/src/app/router.tsx | grep -n "你新加的标记"
 ```
 
+### 五、指南交流入口（A6）
+
+`GET /api/v1/guides/external-channels` 一直是 200，前端 `getExternalChannels` 也早就封装好了，只是没人调——我一开始探活探成了 `guide/external-channels`（单数）拿到 404，差点误判成「本仓没有群号配置」。**探活前先看 endpoints.ts 里写的是哪个路径**，别自己拼。
+
+补了 `components/guide/GuideChannelsCard.tsx`，挂在指南详情页最底部：只显示 `visibility=PUBLIC` 且 `status=ENABLED` 的渠道，按 `sortOrder` 排；`entryUrl / entryHint / joinCondition / rules` 全部照实渲染，不硬编码群号。
+
+三态分开处理，别混：
+
+- 取到了 → 渲染卡片
+- 真的没登记渠道 → 整块不占版面
+- **取不到 → 明说「交流入口暂时取不到」**。静默不渲染等于告诉玩家「这个项目没有群」，那是撒谎。
+
+## 踩过的坑（这一轮）
+
+1. **`pageSize` 上限 100**，超了 400 `invalid pagination`。而 `Promise.allSettled` 静默降级会把 400 伪装成「共 0 个地标」——截图看起来一切正常。多接口并发页面必须记 `failedSources` 并在界面点名。
+2. **加页面时忘了同步测试的 mock**。`GuideDetailPage.test.tsx` 的 public mock 缺 `getExternalChannels`，全量跑出 5 个红，单跑那个文件才看得出来。加新依赖就顺手把 mock 补齐。
+3. **JSX 条件块里插兄弟节点会炸**。往 `{data && (<div>…</div>)}` 的 `</div>` 后面直接加组件，等于让条件块返回两个根元素；要么用 Fragment 包住，要么挪到条件块外面。
 ### 验收（CDP 实测，读 className + computed animationName，不是截图推断）
 
 | 跳转 | 方向 | 动画 |

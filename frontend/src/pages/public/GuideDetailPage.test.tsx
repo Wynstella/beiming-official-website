@@ -32,6 +32,8 @@ const getGuideDetail = vi.fn(async (_guideId: string) => detail)
 
 vi.mock('../../api/modules/public', () => ({
   getGuideDetail: (guideId: string) => getGuideDetail(guideId),
+  // 页面底部现在挂了交流入口卡片，它会调这条；不 mock 会直接抛 undefined is not a function
+  getExternalChannels: async () => ({ items: [] }),
 }))
 vi.mock('../../api/modules/guideAdmin', () => ({
   submitGuideFeedback: async () => ({}),
