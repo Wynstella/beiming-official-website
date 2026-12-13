@@ -8,7 +8,7 @@ import { FormField } from '../../components/forms/FormField'
 import { Seal } from '../../components/common/Seal'
 import { InkStroke } from '../../components/common/InkStroke'
 import { useCurrentUser } from '../../hooks/useCurrentUser'
-import { changePassword, bindMinecraft, unbindMinecraft } from '../../api/modules/account'
+import { changePassword, bindMinecraft, unbindMinecraft, exportMyData } from '../../api/modules/account'
 import { ApiError } from '../../types/api'
 import { MfaSection } from '../../components/account/MfaSection'
 
@@ -32,9 +32,27 @@ export function SecurityPage() {
   const [mcMsg, setMcMsg] = useState('')
   const [mcOk, setMcOk] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [exportMsg, setExportMsg] = useState('')
 
   // 直接调 API 而非 useRequest().run：run 内部 catch 吞掉异常、不 rethrow，
   // 会让下面这些 try/catch 永远进不了 catch —— 改密码/绑定失败还提示「已修改/绑定成功」（假成功）。
+  const handleExport = async () => {
+    setExportMsg('')
+    try {
+      const view = await exportMyData()
+      const blob = new Blob([JSON.stringify(view, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `beiming-data-${view.generatedAt.slice(0, 10)}.json`
+      link.click()
+      URL.revokeObjectURL(url)
+      setExportMsg('已导出。')
+    } catch {
+      setExportMsg('导出失败，请稍后再试。')
+    }
+  }
+
   const handlePassword = async (e: React.FormEvent) => {
     e.preventDefault()
     if (busy) return
@@ -109,6 +127,15 @@ export function SecurityPage() {
       </div>
 
       <MfaSection />
+
+      <section className="panel-ink p-4 mb-6">
+        <h2 className="font-display text-sm text-ochre mb-3">我的数据</h2>
+        <p className="text-xs text-text-muted mb-3">
+          导出一份 JSON：账号信息、成员档案、最近 100 条站内消息。不包含密码，也不会发给别人。
+        </p>
+        <button type="button" onClick={handleExport} className="btn-ink-ghost text-xs">导出我的数据</button>
+        {exportMsg && <p className="text-xs text-jade mt-2">{exportMsg}</p>}
+      </section>
 
       <div className="panel-ink p-4">
         <h2 className="font-display text-sm text-ochre mb-3">游戏账号绑定</h2>

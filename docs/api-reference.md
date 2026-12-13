@@ -369,6 +369,18 @@ PostgreSQL 是 `profile` 正式持久化验收依据。成功写接口必须经 
 
 PostgreSQL 是 `notification` 正式持久化验收依据。新增、更新、状态流转、审计、幂等或请求日志相关自动化测试必须使用 `SpringBootTest` 的 `RANDOM_PORT` 和 Testcontainers PostgreSQL，通过真实 HTTP 请求进入后端，不允许用 MockMvc 替代真实链路。成功写接口必须覆盖 `POST /admin/messages`、`POST /admin/messages` 幂等重放、`POST /admin/messages` 同键不同指纹冲突、`POST /admin/messages/from-template`、`PATCH /me/{notificationId}/read`、`PATCH /me/read-all`、`PATCH /me/{notificationId}/archive`、`POST /admin/templates`、`POST /admin/templates` 幂等重放、`POST /admin/templates` 同键不同指纹冲突、`PATCH /admin/templates/{templateId}`、`PATCH /admin/templates/{templateId}/disable` 和 `PATCH /admin/templates/{templateId}/enable`。每个成功写接口后必须使用独立 SQL 查询验证 `notification_messages`、`notification_recipients`、`notification_templates`、`app_audit_logs` 和 `app_request_logs`；带 `idempotencyKey` 的接口还必须验证 `app_idempotency_records`；测试日志必须输出 `SQL evidence`。`notification_messages`、`notification_recipients`、`notification_templates`、`app_audit_logs`、`app_idempotency_records` 和 `app_request_logs` 必须在同一事务内提交，审计失败、幂等写入失败或请求日志写入失败都必须回滚业务写入。
 
+### 个人数据导出（/me/data-export）
+
+登录用户一次性拿到自己在站内的数据快照，用于迁移、留档或「我到底存了什么」的核对。
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/me/data-export` | 登录 | 返回 `{generatedAt, userId, sections:[{section, data, truncated}]}`。 |
+
+首版覆盖三块：`account`（用户名、邮箱、角色、状态、注册时间、最后登录、Minecraft 绑定）、`profile`（成员档案）、`notifications`（最近 100 条站内消息）。没有数据的块返回 `data:null`，不省略 section —— 前端能稳定渲染「这一类为空」。
+
+边界：一次请求同步生成，不落文件、不发邮件；单块上限 100 条，超出时 `truncated=true`。社区帖子、活动报名、日程关注、白名单与考核记录按同一 `UserDataContributor` 契约在后续增量接入，不影响本端点响应结构。未登录 401/41001。
+
 ### 通知偏好（/notifications/me/preferences）
 
 用户按通知类型开关站内消息。默认全部开启；关掉某类后，`deliver` 不再为该用户写入这条类型的收件记录，历史消息不受影响。

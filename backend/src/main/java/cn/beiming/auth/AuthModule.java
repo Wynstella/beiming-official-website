@@ -1738,6 +1738,35 @@ class AuthStore implements AuthSessionResolver {
         return invitationByRawCode(rawCode).id;
     }
 
+    /** 个人数据导出：只交账号字段，不交密码哈希与内部会话。 */
+    synchronized java.util.Map<String, Object> exportAccount(String userId) {
+        UserAccount user = usersById.get(userId);
+        if (user == null) return null;
+        java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+        row.put("userId", user.id);
+        row.put("username", user.username);
+        row.put("displayName", user.displayName);
+        row.put("publicId", user.publicId);
+        row.put("email", user.email);
+        row.put("qqNumber", user.qqNumber);
+        row.put("roles", user.roles);
+        row.put("permissions", user.permissions);
+        row.put("status", user.status);
+        row.put("createdAt", user.createdAt == null ? null : user.createdAt.toString());
+        row.put("lastLoginAt", user.lastLoginAt == null ? null : user.lastLoginAt.toString());
+        if (user.minecraftBinding == null) {
+            row.put("minecraftBinding", null);
+        } else {
+            java.util.Map<String, Object> binding = new java.util.LinkedHashMap<>();
+            binding.put("minecraftId", user.minecraftBinding.minecraftId);
+            binding.put("minecraftUuid", user.minecraftBinding.minecraftUuid);
+            binding.put("verifiedAt", user.minecraftBinding.verifiedAt == null ? null : user.minecraftBinding.verifiedAt.toString());
+            binding.put("source", user.minecraftBinding.source);
+            row.put("minecraftBinding", binding);
+        }
+        return row;
+    }
+
     synchronized String userId(String username) {
         return findByUsername(username).id;
     }

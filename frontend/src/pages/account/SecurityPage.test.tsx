@@ -25,6 +25,7 @@ vi.mock('../../api/modules/account', () => ({
   setupMfa: async () => ({ secret: 'JBSWY3DPEHPK3PXP', otpauthUri: 'otpauth://totp/x' }),
   enableMfa: async () => ({ enabled: true, recoveryCodes: [] }),
   disableMfa: async () => ({ enabled: false }),
+  exportMyData: async () => ({ generatedAt: '2026-12-13T00:00:00Z', userId: 'usr_1', sections: [] }),
 }))
 
 let mockUser: Record<string, unknown> | null = { userId: 'usr_1', role: 'USER', username: 'fan', minecraftName: null }

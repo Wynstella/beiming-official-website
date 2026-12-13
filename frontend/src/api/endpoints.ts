@@ -175,6 +175,11 @@ export const profile = {
   avatarFile: (fileName: string) => `${V1}/profile/avatars/${fileName}`,
 } as const
 
+// ── me（个人数据）──
+export const me = {
+  dataExport: () => `${V1}/me/data-export`,
+} as const
+
 // ── notification ──
 export const notification = {
   meList: () => `${V1}/notifications/me`,

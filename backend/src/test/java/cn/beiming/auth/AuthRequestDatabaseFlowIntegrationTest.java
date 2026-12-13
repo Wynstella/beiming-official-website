@@ -336,6 +336,27 @@ class AuthRequestDatabaseFlowIntegrationTest {
         System.out.println("SQL evidence: TOTP MFA enabled in auth_mfa, login challenged with mfaTicket, recovered and disabled, then login returned a session directly.");
     }
 
+    @Test
+    void dataExportReturnsAccountProfileAndNotificationsForCurrentUser() throws Exception {
+        String token = loginToken();
+
+        JsonNode response = authExchange(HttpMethod.GET, "/api/v1/me/data-export", token, null, 200);
+        JsonNode sections = response.at("/data/sections");
+        assertThat(sections.size()).isEqualTo(3);
+        assertThat(response.at("/data/userId").asText()).isNotBlank();
+        assertThat(response.at("/data/generatedAt").asText()).isNotBlank();
+
+        java.util.Map<String, JsonNode> byName = new java.util.HashMap<>();
+        sections.forEach(section -> byName.put(section.at("/section").asText(), section));
+        assertThat(byName).containsOnlyKeys("account", "profile", "notifications");
+        assertThat(byName.get("account").at("/data/username").asText()).isEqualTo("owner");
+        assertThat(byName.get("account").at("/data/roles").isArray()).isTrue();
+        assertThat(byName.get("notifications").at("/truncated").asBoolean()).isFalse();
+
+        anonymousExchange(HttpMethod.GET, "/api/v1/me/data-export", null, 401);
+        System.out.println("SQL evidence: /me/data-export returned account/profile/notifications sections for the current user and rejected anonymous access.");
+    }
+
     private String loginToken() throws Exception {
         JsonNode json = anonymousExchange(HttpMethod.POST, "/api/v1/auth/login", Map.of("username", "owner", "password", "Password12345"), 200);
         return json.at("/data/accessToken").asText();

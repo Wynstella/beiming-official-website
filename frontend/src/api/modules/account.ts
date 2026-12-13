@@ -437,3 +437,8 @@ export const getMyAttendanceAccount = () => get<AttendanceAccountView>(ep.attend
 export const getMyAttendanceLedger = (params?: Record<string, string | number | boolean | undefined>) => get<unknown>(ep.attendance.meLedger(), { params })
 export const getMyContributions = () => get<unknown>(ep.attendance.meContributions())
 export const getMyRanking = () => get<RankingView>(ep.attendance.meRanking())
+
+/** 个人数据导出：一次拿全，前端自己落成 JSON 文件。 */
+export type DataExportSection = { section: string; data: unknown; truncated: boolean }
+export type DataExportView = { generatedAt: string; userId: string; sections: DataExportSection[] }
+export const exportMyData = () => get<DataExportView>(ep.me.dataExport())
