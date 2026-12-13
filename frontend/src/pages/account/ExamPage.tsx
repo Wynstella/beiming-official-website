@@ -80,6 +80,24 @@ interface ExamPaperView {
 /** 需要人工批改的两个状态：初次交卷待阅 / 补交后待阅。 */
 const PENDING_STATUSES = ['PENDING_MANUAL_REVIEW', 'SUPPLEMENT_SUBMITTED'] as const
 
+/**
+ * 生电准入方向的中文名，与 ProfilePage / OnboardingPage 同一套口径。
+ * LATE_GAME 的后端枚举值不动，显示名是「后勤」（花蝉 2026-12-08 定）。
+ */
+const DIRECTION_LABELS: Record<string, string> = {
+  GENERAL: '通用',
+  REDSTONE: '红石',
+  BUILDING: '建筑',
+  LATE_GAME: '后勤',
+  TRAINEE: '见习',
+}
+
+/** 服型中文名。`serverType` 一直是前端读过但没拆开显示的字段。 */
+const SERVER_TYPE_LABELS: Record<string, string> = {
+  SURVIVAL: '原版生电服',
+  MODPACK: '整合包服',
+}
+
 
 
 const QUESTION_TYPE_LABELS: Record<string, string> = {
@@ -343,7 +361,18 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
   const [examNotice, setExamNotice] = useState('')
 
   // 进度链要两份数据：当前入服申请 + 最近一场考核（花蝉 2026-12-05 要的六态）。
-  const [application, setApplication] = useState<{ applicationId?: string; status?: string; probation?: WhitelistProbationView | null } | null>(null)
+  /**
+   * 2026-12-13：`reviewDirection` / `serverType` 其实一直在后端响应里（WhitelistModule.view()
+   * 下发了它们），只是这里类型没声明、也没读 —— 所以「报考方向」那一格永远说不出方向，
+   * 玩家看着就像「根本没有选方向这回事」。补上类型并真正读出来。
+   */
+  const [application, setApplication] = useState<{
+    applicationId?: string
+    status?: string
+    probation?: WhitelistProbationView | null
+    serverType?: string
+    reviewDirection?: string
+  } | null>(null)
   const [applicationChecked, setApplicationChecked] = useState(false)
   const [recentSession, setRecentSession] = useState<ExamSessionView | null>(null)
   /**
@@ -358,7 +387,17 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
 
   const refreshProgress = () => {
     getCurrentWhitelistApplication()
-      .then((raw) => setApplication((raw as { applicationId?: string; status?: string } | null) ?? null))
+      .then((raw) =>
+        setApplication(
+          (raw as {
+            applicationId?: string
+            status?: string
+            probation?: WhitelistProbationView | null
+            serverType?: string
+            reviewDirection?: string
+          } | null) ?? null,
+        ),
+      )
       .catch(() => setApplication(null))
       .finally(() => setApplicationChecked(true))
     getMyExamSessions({ page: 1, pageSize: 1, sort: 'createdAt_desc' })
@@ -404,7 +443,21 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
     (recentSession?.stage === 'GENERAL' && recentSession?.result === 'PASSED')
 
   /** 整合包玩家选完方向就完事，生电还要方向卷。服型从申请里读。 */
-  const serverType = (application as { serverType?: string } | null)?.serverType ?? ''
+  const serverType = application?.serverType ?? ''
+  /**
+   * 考生报的方向。空串 = 还没选（后端在 DIRECTION_SELECTED 之前给 profile 的默认值）。
+   * GENERAL 是整合包/未分流玩家的通用方向，不算具体方向，按「未选」处理。
+   */
+  const reviewDirection = application?.reviewDirection ?? ''
+  /**
+   * 方向中文名。GENERAL 是整合包/未分流玩家的通用值，不算具体方向，按「未选」处理。
+   * 这两个常量必须定义在 steps 之前 —— steps 的分流清单要用它们。
+   */
+  const directionName =
+    reviewDirection && reviewDirection !== 'GENERAL'
+      ? DIRECTION_LABELS[reviewDirection] ?? reviewDirection
+      : ''
+  const directionChosen = Boolean(directionName)
   /**
    * 后端的 EXAM_READY / WHITELIST_READY 只会返回 AVAILABLE / LOCKED，
    * **从不返回 COMPLETED**（见 OnboardingModule.steps()），所以这两项不能用
@@ -435,7 +488,12 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
      * 所以固定三项，措辞不预设服型；服型已知时才把最后一项说细。
      */
     const splitItems = [
-      { key: 'DIRECTION_SELECTED', label: '选择服务器与方向', done: directionSelected },
+      {
+        key: 'DIRECTION_SELECTED',
+        // 已选就把方向写进清单，别只留一个空钩 —— 这一项存在的意义就是让人确认自己报的哪一路。
+        label: directionChosen ? `选择服务器与方向（${directionName}）` : '选择服务器与方向',
+        done: directionSelected,
+      },
       {
         key: 'EXAM_READY',
         label: '完成该服型要求的考核',
@@ -455,6 +513,7 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
       ? '通过测试后开放'
       : !directionSelected
         ? '待选方向'
+        // 已选就报名字，别笼统说「待方向考核」——考生要知道自己在等哪份卷。
         : serverType === 'MODPACK'
           ? (whitelistGranted ? '已放行' : '白名单同步中')
           : (directionExamPassed ? '待人工评审' : '待方向考核')
@@ -488,15 +547,24 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
         hint: splitHint,
       },
     ]
-  }, [onboarding, generalPassed, serverType, directionSelected, directionExamPassed, whitelistGranted])
+  }, [onboarding, generalPassed, serverType, directionSelected, directionExamPassed, whitelistGranted, directionChosen, directionName])
 
   /** 当前步：第一个没完成的。全做完了就停在最后一步。 */
   const currentStepIndex = Math.max(0, steps.findIndex((step) => !step.done))
 
-  /** 考籍条用：已走完几步 / 报考方向（服型已知才说得准，否则写「未选」）。 */
+  /** 考籍条用：已走完几步 / 报考志愿。 */
   const doneStepCount = steps.filter((step) => step.done).length
-  const directionLabel =
-    serverType === 'MODPACK' ? '整合包服' : serverType === 'SURVIVAL' ? '原版生电服' : '未选'
+  /**
+   * 报考志愿 = 服型 + 方向。以前这里只判了服型，方向字段压根没读，
+   * 于是不管你选红石还是建筑，这一格都写「原版生电服」——方向等于没展示过。
+   * 整合包的 GENERAL 是「通用」，不是某个具体方向，不拼在后面免得读成「整合包服 · 通用」。
+   */
+  const serverTypeLabel = SERVER_TYPE_LABELS[serverType] ?? ''
+  const directionLabel = serverTypeLabel
+    ? directionName
+      ? `${serverTypeLabel} · ${directionName}`
+      : serverTypeLabel
+    : directionName || '未选'
 
   /**
    * 右侧那一段说明：先讲「这一步现在是什么状态」，再讲这一步本身要做什么。

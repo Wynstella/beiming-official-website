@@ -63,7 +63,7 @@ const getExamPaper = vi.fn(async (_sessionId: string) => paper)
 const saveExamAnswers = vi.fn(async (_sessionId: string, _body: unknown) => ({}))
 const submitExam = vi.fn(async (_sessionId: string) => ({}))
 const createExamSession = vi.fn(async (_body: unknown) => currentSession)
-const getCurrentWhitelistApplication = vi.fn(async (): Promise<{ applicationId: string } | null> => ({ applicationId: 'app-1' }))
+const getCurrentWhitelistApplication = vi.fn(async (): Promise<Record<string, unknown> | null> => ({ applicationId: 'app-1' }))
 /**
  * 三步模型的唯一依据（2026-12-06）。默认给「登记全部完成、通用测试待参加」，
  * 各用例按需再改；这个 mock 缺了会直接抛「No export defined」，整个文件全红。
@@ -120,6 +120,37 @@ describe('ExamPage 双视图', () => {
     getCurrentWhitelistApplication.mockResolvedValue({ applicationId: 'app-1' })
     getMyExamSessions.mockResolvedValue(mySessions)
     getOnboardingProgress.mockClear()
+  })
+
+  // 2026-12-13 真 bug：「报考方向」那一格读的是 serverType，方向字段从没被读过。
+  // 于是玩家不管选红石还是建筑，看到的永远是「原版生电服」——方向等于没展示过。
+  it('报考方向显示申请里选的方向，不能只写服型', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue({
+      applicationId: 'app-1',
+      serverType: 'SURVIVAL',
+      reviewDirection: 'BUILDING',
+    })
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+
+    // 服型 · 方向，两段都在
+    expect(await screen.findByText('原版生电服 · 建筑')).toBeTruthy()
+    // 只写服型的那版会渲染出单独的「原版生电服」，这条断言把它挡在门外
+    expect(screen.queryByText('原版生电服')).toBeNull()
+  })
+
+  it('还没选方向时不编一个方向出来', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue({
+      applicationId: 'app-1',
+      serverType: 'SURVIVAL',
+      reviewDirection: 'GENERAL',
+    })
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+
+    // GENERAL 是未分流的通用值，不是「红石/建筑」里的任何一个，只能显示服型
+    expect(await screen.findByText('原版生电服')).toBeTruthy()
+    expect(screen.queryByText(/原版生电服 · /)).toBeNull()
   })
 
   it('普通玩家不请求阅卷人接口，也看不到待批阅段', async () => {
