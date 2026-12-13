@@ -1173,6 +1173,30 @@ class ActivityStore {
         return rows;
     }
 
+    /**
+     * 站内搜索用：公开活动的可检索文档（2026-14 补）。
+     * 过滤口径必须与 {@link #siteEntries()} 同源 —— 搜到的东西点进去 404 比搜不到更糟。
+     * 正文用 description 进 extra，标题/summary 之外还能命中活动详情里的词。
+     */
+    java.util.List<java.util.Map<String, Object>> indexDocs() {
+        java.util.List<java.util.Map<String, Object>> docs = new java.util.ArrayList<>();
+        for (ActivityRecord activity : activities.values()) {
+            if (!activity.isPublicVisible()) continue;
+            java.util.LinkedHashMap<String, Object> doc = new java.util.LinkedHashMap<>();
+            doc.put("id", activity.activityId);
+            doc.put("kind", "activity");
+            doc.put("title", activity.title);
+            doc.put("slug", activity.slug);
+            doc.put("summary", activity.summary);
+            doc.put("body", activity.description);
+            doc.put("type", activity.type);
+            doc.put("status", activity.status);
+            doc.put("updatedAt", activity.updatedAt == null ? activity.startAt : activity.updatedAt);
+            docs.add(doc);
+        }
+        return docs;
+    }
+
     @PostConstruct
     void postConstruct() {
         seed();

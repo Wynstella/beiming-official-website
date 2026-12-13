@@ -3,6 +3,8 @@ package cn.beiming.search;
 import cn.beiming.community.CommunitySearchDocExporter;
 import cn.beiming.content.ContentSearchDocExporter;
 import cn.beiming.guide.GuideSearchDocExporter;
+import cn.beiming.activity.ActivitySearchDocExporter;
+import cn.beiming.changelog.ChangelogSearchDocExporter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -35,6 +37,9 @@ public class SiteSearchService {
     private final ContentSearchDocExporter content;
     private final CommunitySearchDocExporter community;
     private final GuideSearchDocExporter guide;
+    /** 活动与更新日志：2026-12-14 补。此前 Cmd+K 搜活动名一条都出不来。 */
+    private final ActivitySearchDocExporter activity;
+    private final ChangelogSearchDocExporter changelog;
 
     private final Object rebuildLock = new Object();
     private volatile String builtFingerprint = null;
@@ -42,11 +47,15 @@ public class SiteSearchService {
     public SiteSearchService(SearchIndex index,
                              ContentSearchDocExporter content,
                              CommunitySearchDocExporter community,
-                             GuideSearchDocExporter guide) {
+                             GuideSearchDocExporter guide,
+                             ActivitySearchDocExporter activity,
+                             ChangelogSearchDocExporter changelog) {
         this.index = index;
         this.content = content;
         this.community = community;
         this.guide = guide;
+        this.activity = activity;
+        this.changelog = changelog;
     }
 
     /** 搜索。返回按类型分好组的结果，前端直接渲染。 */
@@ -179,6 +188,52 @@ public class SiteSearchService {
             payload.put("url", "/community/posts/" + id);
 
             docs.add(new SearchDoc(id, str(row.get("title")), "post", extra, payload));
+        }
+
+        // 活动（2026-12-14 补）：此前只接了 content/guide/post，活动名搜不到，
+        // 而活动模块早就有公开列表接口，属于「能力在、索引没接」。
+        for (Map<String, Object> row : activity.exportDocs()) {
+            String id = str(row.get("id"));
+            if (id == null) continue;
+            Map<String, String> extra = new LinkedHashMap<>();
+            putIfText(extra, "summary", row.get("summary"));
+            putIfText(extra, "body", row.get("body"));
+            putIfText(extra, "type", row.get("type"));
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("id", id);
+            payload.put("kind", "activity");
+            payload.put("title", str(row.get("title")));
+            payload.put("slug", row.get("slug"));
+            payload.put("summary", row.get("summary"));
+            payload.put("type", row.get("type"));
+            payload.put("status", row.get("status"));
+            payload.put("updatedAt", row.get("updatedAt"));
+            payload.put("url", "/activities/" + id);
+
+            docs.add(new SearchDoc(id, str(row.get("title")), "activity", extra, payload));
+        }
+
+        // 更新日志（2026-12-14 补）：同一个缺口。
+        for (Map<String, Object> row : changelog.exportDocs()) {
+            String id = str(row.get("id"));
+            if (id == null) continue;
+            Map<String, String> extra = new LinkedHashMap<>();
+            putIfText(extra, "summary", row.get("summary"));
+            putIfText(extra, "body", row.get("body"));
+            putIfText(extra, "version", row.get("versionName"));
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("id", id);
+            payload.put("kind", "changelog");
+            payload.put("title", str(row.get("title")));
+            payload.put("summary", row.get("summary"));
+            payload.put("versionName", row.get("versionName"));
+            payload.put("type", row.get("type"));
+            payload.put("updatedAt", row.get("updatedAt"));
+            payload.put("url", "/changelog/" + id);
+
+            docs.add(new SearchDoc(id, str(row.get("title")), "changelog", extra, payload));
         }
 
         log.debug("站内搜索收集文档 {} 篇，用时 {} ms", docs.size(), (System.nanoTime() - started) / 1_000_000);

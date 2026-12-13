@@ -996,6 +996,27 @@ PostgreSQL 是 `attendance` 正式持久化验收依据。成功写接口必须�
 
 `online-map` 的元数据（provider、世界、图层、marker、区域、健康快照）已经落 PostgreSQL：迁移 `V35__create_onlinemap_snapshot.sql` 建 `online_map_snapshot` 单行 jsonb 快照（主键固定 `default`），写请求响应 2xx 后由 `OnlineMapSnapshotFlushFilter` 整包覆盖写，启动时 `@PostConstruct` 先回读快照 —— 有快照就不再写入 seed 的两条演示数据。`GET /admin/ops/summary` 的 `storageMode` 在数据库可用时为 `POSTGRESQL_PRIMARY`，无 JDBC 的切片测试仍是 `IN_MEMORY`。`productionGaps` 里的 `REAL_PERSISTENCE_NOT_CONNECTED` 只在这类无数据库上下文时出现；`REAL_PROVIDER_HTTP_NOT_CONNECTED`、`REAL_MARKER_SYNC_NOT_CONNECTED`、`REAL_TILE_PROXY_FORBIDDEN` 和 `REAL_DEPENDENCY_HTTP_NOT_CONNECTED` 仍是真实缺口（还没有接真实地图服务商的 HTTP 适配与 marker 同步）。正式验收仍需在真实 provider HTTP 适配、真实 tile 代理和真实 HTTP 加 SQL 校验补齐后重新完成。
 
+## 站内搜索接口
+
+`GET /api/v1/search` 公开只读，无需登录。
+
+请求参数：`q`（检索词，可空；空串返回空结果）、`limit`（每种类型返回条数，默认 10）。
+
+响应 `data` 字段：`keyword`（原样回显）、`total`（命中总数）、`groups[]`。`groups` 按 scope 保序分组，每项含 `scope` 与 `items[]`。
+
+### 索引覆盖范围（2026-12-14 扩充后）
+
+| scope | 来源 | 可见口径 | 前端跳转 |
+|---|---|---|---|
+| `content` | 公告 / 内容模块 | 已发布且公开 | `/announcements/{id}` |
+| `guide` | 指南模块 | `isPublicVisible`（已发布 + `PUBLIC` + 分类可用 + 在可见期内） | `/guides/{guideId}` |
+| `post` | 社区帖子 | 已通过审核且公开 | `/community/posts/{postId}` |
+| `activity` | 活动模块（2026-12-14 新增） | 与 `/sitemap.xml` 同源：`isPublicVisible` | `/activities/{activityId}` |
+| `changelog` | 更新日志（2026-12-14 新增） | 与 `/sitemap.xml` 同源：`PUBLISHED` + `PUBLIC` | `/changelog/{releaseId}` |
+
+**验收口径**：新增一个内容域必须同时满足三条 —— ①`indexDocs()` 的过滤口径与公开列表/sitemap 同源（搜到点进去 404 比搜不到更糟）；②索引 `url` 必须指向前端真实存在的路由；③拿**只出现在正文**的词验证（标题里就有的词会掩盖 body 未入索引）。
+
+索引重建自动触发：`ensureIndexed` 的指纹取「id + 标题 + extra 全文」，新增文档会改指纹自动重建，不需要手动清索引卷；只有改**索引字段结构**才需要清空。
 ## 站点发现接口（sitemap / robots / feed）
 
 这三个接口必须挂在站点根路径，不进入 `/api/v1` 前缀，也不需要登录；它们只服务搜索引擎与 RSS 阅读器，不参与业务契约。

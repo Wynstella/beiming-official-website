@@ -1102,6 +1102,30 @@ class ChangelogStore {
         return rows;
     }
 
+    /**
+     * 站内搜索用：已公开更新日志的可检索文档（2026-12-14 补）。
+     * 过滤口径与 {@link #siteEntries()} 同源，别让搜到的东西点进去 404。
+     */
+    java.util.List<java.util.Map<String, Object>> indexDocs() {
+        java.util.List<java.util.Map<String, Object>> docs = new java.util.ArrayList<>();
+        for (ChangelogReleaseRecord release : releases.values()) {
+            if (!release.isPublicVisible()) continue;
+            java.util.LinkedHashMap<String, Object> doc = new java.util.LinkedHashMap<>();
+            doc.put("id", release.releaseId);
+            doc.put("kind", "changelog");
+            doc.put("title", release.title);
+            doc.put("slug", release.slug);
+            doc.put("summary", release.summary);
+            doc.put("body", release.body);
+            doc.put("type", release.type);
+            doc.put("versionName", release.versionName);
+            doc.put("status", release.status);
+            doc.put("updatedAt", release.updatedAt == null ? release.releasedAt : release.updatedAt);
+            docs.add(doc);
+        }
+        return docs;
+    }
+
     @PostConstruct
     void seed() {
         ChangelogReleaseRecord release = new ChangelogReleaseRecord("chg-seed-public", "seed-public", "v1.20.4-seed", "北冥服务器种子更新", "公开种子更新日志", "SERVER_VERSION");

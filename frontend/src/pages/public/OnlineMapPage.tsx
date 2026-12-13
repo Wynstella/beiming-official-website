@@ -10,6 +10,7 @@
  * 比例和方位是真的，只是没有贴图。别假装它是完整地图。
  */
 import { useEffect, useMemo, useState } from 'react'
+import { assertShape } from '../../api/assertShape'
 import { Compass, Layers, MapPin } from 'lucide-react'
 import { PageLayout } from '../../components/layout/PageLayout'
 import { LoadingState } from '../../components/feedback/LoadingState'
@@ -90,7 +91,10 @@ export function OnlineMapPage() {
         setProviders(pick(p))
         setWorlds(worldList)
         setLayers(pick(l))
+        // 字段名读错会静默变成「0 个地标」，别让它伪装成「本来就没有」
+        assertShape(pick(m), ['markerId', 'worldId'], 'map/markers')
         setMarkers(pick(m))
+        assertShape(pick(r), ['regionId', 'worldId'], 'map/regions')
         setRegions(pick(r))
         // 图层默认可见性照后端给的 defaultVisible，不要一律打开
         const hidden = new Set<string>()

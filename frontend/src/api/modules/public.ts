@@ -9,6 +9,7 @@ import type { PageResult } from '../../types/api'
 import type { ContentSummary, ServerStatusSummary, ServerStatusOverview, ResourceSummary, GuideSummary, MaterialSummary, ActivitySummary, CalendarEventSummary, ChangelogSummary, LineSummary, MemberSummary } from '../../types/domain'
 import type { ActivityDetailView, ContentDetailView, GuideDetailView, ResourceDetailView, ResourceVersionView } from '../../types/view-models'
 
+import { assertShape } from '../assertShape'
 type BackendCategory = string | { name?: unknown; title?: unknown; categoryId?: unknown } | null | undefined
 
 function categoryIdOf(category: BackendCategory): string | undefined {
@@ -459,7 +460,11 @@ export const getServerSnapshots = async (params?: Record<string, string | number
   const page = await get<PageResult<Record<string, unknown>>>(ep.serverStatus.history(), { params })
   return {
     ...page,
-    items: (page.items ?? []).map((raw) => ({
+    items: (page.items ?? []).map((raw) => {
+      // 字段名读错过一次：页面原来读 capturedAt / overallStatus，后端给的是 checkedAt / status，
+      // 结果历史快照全渲染成「— · UNKNOWN · 在线 0」，看起来像「数据就是这样」。
+      assertShape(raw, ['snapshotId', 'status', 'checkedAt'], 'server-status/snapshots')
+      return {
       snapshotId: String(raw.snapshotId ?? ''),
       instanceId: raw.instanceId ? String(raw.instanceId) : undefined,
       lineId: raw.lineId ? String(raw.lineId) : undefined,
@@ -471,7 +476,8 @@ export const getServerSnapshots = async (params?: Record<string, string | number
       latencyMs: typeof raw.latencyMs === 'number' ? raw.latencyMs : undefined,
       checkedAt: raw.checkedAt ? String(raw.checkedAt) : undefined,
       degraded: raw.degraded === true,
-    })) as StatusSnapshot[],
+      }
+    }) as StatusSnapshot[],
   }
 }
 
