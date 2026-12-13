@@ -3354,3 +3354,42 @@ D6 高风险操作与审批、D7 六个扩展模块控制台、D8 站内私信�
 **验收**：后端全量见下节；前端 95 文件 / 477 用例串行全绿（并行下 3 条 jsdom 超时假红，单跑 22/22 过）；`npm run build` 过；三容器 healthy；容器内实拍首页与状态页，5 条线路在表、状态「未知」、最近检查「—」。
 
 **遗留**：采集器（真实 MC ping）仍未接入，线路状态只能停在 UNKNOWN，在线玩家名单同样拿不到。这是「统计插件之后装」那条的口子，不是这轮的 bug。
+
+## 2026-12-13（深夜）· A 计划开工：线路状态第一次真的被量出来
+
+花蝉定了 A 方案（真实数据贯通），并要求把 MCSManager 融进来。这一轮先做最底层的一块：**让官网真的去问服务器本人**，而不是等人手填。
+
+### 做了什么
+
+**采集协议（`MinecraftStatusProbe`）**：纯 JDK 的 Server List Ping（1.7+），handshake + status，读 `version.name`、`players.online/max`、`description`、往返耗时。不引新依赖、不装游戏内插件。`checkTarget` 支持 `host` 或 `host:port`，只写域名时用 25565。
+
+**定时探测（`ServerStatusProbeScheduler`）**：遍历所有启用的 `MINECRAFT_PING` 采集源，结果写 `server_status_snapshots`（`source=SCHEDULED`）并回写同目标线路的状态。默认关闭，容器由 `SERVER_STATUS_PROBE_ENABLED=true` 打开——**默认关闭是必须的**，有几个测试类拿 `UnifiedBackendServiceApplication` 当配置类，开着的时钟会在单元测试里打真外网。
+
+**探测主体是采集源，不是线路**：`publicSnapshotVisible` 要求快照的 `instanceId` 能找到一个启用中的源，只探线路的话快照永远不可见。所以按「源为采集口径、线路为公开入口」分工，同 target 的线路跟着更新。已建 5 个源 `src-1..src-5`（`inst-1..inst-5`），`target` 是 `v4.mc-N.beiming.games`，primary 给地址4。
+
+### 顺手抓到并修掉的四个真 bug
+
+1. **`overallStatus` 末行是「列表非空就是 ONLINE」**。真机第一次探测结束后：5 条线路全 UNKNOWN，`/overview` 却报 `ONLINE` —— 等于当着访客的面替服务器宣布「活着」。改成按生死判定：有 ONLINE/AVAILABLE 才算在线，全未知就是 UNKNOWN。新增降级原因 `NO_REACHABLE_TARGET`，让页面能说出「探过了，一条没通」。
+2. **两套状态口径混用**。实例状态是 `ONLINE/DEGRADED/OFFLINE/UNKNOWN`，线路是 `AVAILABLE/DEGRADED/UNAVAILABLE/UNKNOWN`。快照两个字段都写成了线路口径，而 `publicInstanceView` 拿 `snapshot.status` 当实例状态 → 实例永远认不出在线。改成同时写两份并加 `toInstanceStatus()` 映射。
+3. **`slug()` 吃掉纯中文名**。`"可达实例"` 和 `"不可达实例"` 去除非 ASCII 后都是空串，ID 都变成 `src-`，后者静默覆盖前者，采集源凭空少一个且零报错。生产上的「地址1..5」slug 是数字所以没踩到，但任何纯中文实例名都会撞。空后缀时用名字哈希兜底。
+4. **`lastCheckedAt` 拿 `updatedAt` 冒充**（这条是傍晚修的，一并记）。从没探测过也显示刚检查过。
+
+### 真机现状（这是诚实的结果）
+
+域名 `v4.mc-1..5.beiming.games` 在公网 DNS 上全部 NXDOMAIN（21:00 实测，同期 baidu/cloud/api 都正常解析）。所以：
+
+- 探测每分钟一轮：`probed=5 succeeded=0 failed=5`
+- 快照 5 行，全部 `UNKNOWN`，`onlinePlayers=0`、`maxPlayers=0`、`latencyMs=null` —— **不编**
+- `/overview`：`overallStatus=UNKNOWN`、`degradeReasons=['NO_REACHABLE_TARGET']`、`lastCheckedAt` 有真实时间
+- 首页首屏：`无法确认状态 · 探测未连通`（第四档文案，见 `bafdf7f`）
+- `/instances` 从 0 条变成 5 条真实实例
+
+### 还缺什么（A 计划的下一步，需要花蝉给）
+
+1. **线路域名**：`v4.mc-N.beiming.games` 要让 DNS 建起来，或者给正确的地址。
+2. **线路端口**：只给了域名，`checkTarget` 里没端口，目前按 25565 探测。
+3. **MCSManager 面板地址与 API Key**：`192.168.1.5:5212` 打开是「北冥云盘」（Cloudreve），不是面板；`panel/mc/mcs/mcsm.beiming.games` 等子域都无解析。A2 的 `McsManagerProbe` 等这个地址才能写。
+
+### 验收
+
+后端 **895 例全绿**（882 + 新增 13）；前端 95 文件 478 例，串行全量 1 条 `AdminSettingsPage` 环境竞争假红、单跑 3/3 过；`npm run build` 过；三容器 healthy；首页实拍确认新文案。
