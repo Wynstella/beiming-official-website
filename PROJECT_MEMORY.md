@@ -3238,3 +3238,23 @@ top 仍与导航底边对齐；自测数据全部清理，`/me/articles` 只剩�
 
 **D 档剩余（按 plan-2026-12-13-partD.md）**：D4 个人数据导出、D5 运维只读工作台、
 D6 高风险操作与审批、D7 六个扩展模块控制台、D8 站内私信、D9 在线玩家名单（等游戏服插件）。
+
+## 2026-12-13 · D4 个人数据导出（首版三块）
+
+`GET /api/v1/me/data-export`：登录用户一次拿到自己的数据快照，返回
+`{generatedAt, userId, sections:[{section,data,truncated}]}`。
+
+- 聚合层 `cn.beiming.export`（`UserDataExportService` + `UserDataExportController`）通过
+  `ApplicationContext` 取 `core.UserDataContributor` 实现，不在构造器里注入 List，
+  避免又造一条跨模块依赖边；会话解析用 `core.AuthSessionResolver`，不碰 auth 内部 store。
+- 首版三块：`account`（auth，含角色 / 邮箱 / 状态 / 注册与登录时间 / MC 绑定，**不含密码哈希**）、
+  `profile`（members 档案）、`notifications`（最近 100 条，超量 `truncated=true`）。
+- 没有数据的块返回 `data:null` 但 section 仍在，前端能稳定渲染「这一类为空」。
+- 前端：账号安全页「我的数据」卡片，按钮直接下载 `beiming-data-YYYY-MM-DD.json`。
+- 踩坑：通知列表 pageSize 上限是 100，导出第一版传 200 直接 400/40001（`invalid page`）；
+  另一个是 `cn.beiming.export` 必须同时加进 `UnifiedBackendServiceApplication` 和
+  **测试主类** `BusinessCoreServiceApplication` 的 scanBasePackages，否则测试里 404。
+- 路由总数 198 → 199（`BusinessCoreApiContractTest` 已同步）。
+- 容器实测：三块顺序 account/profile/notifications、`passwordHash` 不在响应里、匿名 401/41001；
+  库里实测 42 条通知、`truncated=false`。
+- 待接入（同一契约，不改响应结构）：社区帖子/评论/收藏、活动报名、日程关注、白名单申请、考核记录、游玩记录。

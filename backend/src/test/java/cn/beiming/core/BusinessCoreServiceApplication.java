@@ -17,7 +17,8 @@ import org.springframework.context.annotation.FullyQualifiedAnnotationBeanNameGe
                 "cn.beiming.content",
                 "cn.beiming.serverstatus",
                 "cn.beiming.resource",
-                "cn.beiming.admin"
+                "cn.beiming.admin",
+                "cn.beiming.export"
         },
         nameGenerator = FullyQualifiedAnnotationBeanNameGenerator.class,
         excludeFilters = @ComponentScan.Filter(
