@@ -212,7 +212,11 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
    * → GENERAL_EXAM_PASSED → DIRECTION_SELECTED → EXAM_READY → WHITELIST_READY。
    * 界面上的「三步」是这三段，别自己另编一套判据。
    */
-  const [onboarding, setOnboarding] = useState<{ steps?: Array<{ key?: string; status?: string }> } | null>(null)
+  const [onboarding, setOnboarding] = useState<{
+    steps?: Array<{ key?: string; status?: string }>
+    reviewDirection?: string | null
+    serverType?: string | null
+  } | null>(null)
 
   const refreshProgress = () => {
     getCurrentWhitelistApplication()
@@ -234,7 +238,7 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
       .catch(() => setRecentSession(null))
     // 步骤链单独拉：拿不到就当「还没登记」，不要用考核记录去猜登记状态。
     getOnboardingProgress()
-      .then((raw) => setOnboarding((raw as { steps?: Array<{ key?: string; status?: string }> } | null) ?? null))
+      .then((raw) => setOnboarding((raw as typeof onboarding) ?? null))
       .catch(() => setOnboarding(null))
   }
 
@@ -272,7 +276,12 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
     (recentSession?.stage === 'GENERAL' && recentSession?.result === 'PASSED')
 
   /** 整合包玩家选完方向就完事，生电还要方向卷。服型从申请里读。 */
-  const serverType = application?.serverType ?? ''
+  /**
+   * 服型优先取 onboarding：真机 2026-12-13 抓到「方向已选，页面还写报考志愿 未选」——
+   * 因为此前只读「白名单申请」，而 onboarding 的申请记录（app-xxx）跟白名单申请是两份数据。
+   * onboarding 的 progress 一直带着 reviewDirection / serverType，先用它，再回落申请。
+   */
+  const serverType = application?.serverType ?? onboarding?.serverType ?? ''
   /**
    * 考生报的方向。空串 = 还没选（后端在 DIRECTION_SELECTED 之前给 profile 的默认值）。
    * GENERAL 是整合包/未分流玩家的通用方向，不算具体方向，按「未选」处理。
@@ -418,11 +427,13 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
 
   const nextAction = (() => {
     const key = steps[currentStepIndex]?.key
-    // 通用测试是注册后的第一件事，跟入服申请无关 —— 先判它，别被「没有申请」挡在门外。
+    // 这一步该干的事，按「离得最近的阻碍」排序，而不是按「有没有申请」一刀切。
+    // 通用测试和选方向都在 onboarding 里办，跟入服申请无关 —— 先判它们，
+    // 否则通用卷过了、还没选方向的玩家会被推去填申请，而申请根本没挡着他。
     if (key === 'general') return { kind: 'exam' as const, label: '开始考试' }
+    if (key === 'split' && !directionSelected) return { kind: 'onboarding' as const, label: '去选服型与方向' }
     if (!application?.applicationId) return { kind: 'apply' as const, label: '去填「入服申请」' }
     if (key === 'registration') return { kind: 'onboarding' as const, label: '去完成准入登记' }
-    if (key === 'split' && !directionSelected) return { kind: 'onboarding' as const, label: '去选服型与方向' }
     return { kind: 'exam' as const, label: '开始考试' }
   })()
 

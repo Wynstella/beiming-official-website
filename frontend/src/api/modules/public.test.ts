@@ -60,6 +60,9 @@ describe('public api adapters', () => {
       version: '1.21.1',
       motd: 'Beiming',
       statusKnown: true,
+      // 2026-12-13 新增：后端没给降级原因时透出空数组，不是 undefined ——
+      // 页面用 includes 判断「探过但没通」，undefined 会让那段逻辑静默失效。
+      degradeReasons: [],
       lines: [
         { lineId: 'line-1', name: '主线路', address: 'play.example.test', latency: 42, online: true },
       ],

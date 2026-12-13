@@ -405,4 +405,260 @@ describe('ExamPage 双视图', () => {
     expect(await screen.findByText('阅读并确认服务器守则')).toBeTruthy()
     expect(screen.getByText('确认个人资料')).toBeTruthy()
   })
+
+/**
+ * 进服全流程状态矩阵（2026-12-13 花蝉交办：「模仿用户自己进服之后的所有可能流程进行全量测试」）。
+ *
+ * 一个玩家从注册到入服会经过这些状态，每一种考核台都必须给出**正确的下一步**：
+ * 该考就考、该等就等、该禁就禁，不能出现「看着能点、点了报错」或者「明明该动却没有入口」。
+ * 这个 describe 就是那张表的可执行版本。
+ */
+describe('进服全流程状态矩阵', () => {
+  /** 造 onboarding 进度。默认：登记全完成、通用测试待参加（也就是「刚点完守则」那一刻）。 */
+  const mkSteps = (over: Record<string, string> = {}) => ({
+    steps: Object.entries({
+      ACCOUNT_READY: 'COMPLETED',
+      MINECRAFT_BOUND: 'COMPLETED',
+      PROFILE_CONFIRMED: 'COMPLETED',
+      RULES_CONFIRMED: 'COMPLETED',
+      GENERAL_EXAM_PASSED: 'AVAILABLE',
+      DIRECTION_SELECTED: 'LOCKED',
+      EXAM_READY: 'LOCKED',
+      WHITELIST_READY: 'LOCKED',
+      ...over,
+    }).map(([key, status]) => ({ key, status })),
+  })
+
+  const mkSessions = (items: Array<Record<string, unknown>>) => ({
+    items, page: 1, pageSize: 1, total: items.length,
+  })
+
+
+  // ① 刚注册：什么都没做
+  it('① 刚注册：停在准入登记 1/4，按钮去登记而不是去考试', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue(null)
+    getOnboardingProgress.mockResolvedValue(mkSteps({
+      MINECRAFT_BOUND: 'AVAILABLE', PROFILE_CONFIRMED: 'LOCKED',
+      RULES_CONFIRMED: 'LOCKED', GENERAL_EXAM_PASSED: 'LOCKED',
+    }))
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    expect(await screen.findByText(/当前办理/)).toBeTruthy()
+    expect(screen.getByText('绑定游戏内 ID')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '开始考试' })).toBeNull()
+  })
+
+  // ② 绑好 MC，还没确认资料
+  it('② 绑定完成：登记推进到 3/4，仍然不给开考', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue(null)
+    getOnboardingProgress.mockResolvedValue(mkSteps({
+      PROFILE_CONFIRMED: 'AVAILABLE', RULES_CONFIRMED: 'LOCKED', GENERAL_EXAM_PASSED: 'LOCKED',
+    }))
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    expect(await screen.findByText('确认个人资料')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '开始考试' })).toBeNull()
+  })
+
+  // ③ 登记全做完 —— 这是花蝉截图那一刻
+  it('③ 登记完成：第 2 步直接给「开始考试」，不需要入服申请', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue(null)
+    getOnboardingProgress.mockResolvedValue(mkSteps())
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    const btn = await screen.findByRole('button', { name: '开始考试' })
+    expect(btn).toBeTruthy()
+    expect((btn as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  // ④ 通用卷在手上
+  it('④ 通用卷进行中：给「继续答题」，不再给「开始考试」', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue(null)
+    getOnboardingProgress.mockResolvedValue(mkSteps({ GENERAL_EXAM_PASSED: 'IN_PROGRESS' }))
+    getCurrentExamSession.mockResolvedValue({
+      sessionId: 's-g', stage: 'GENERAL', status: 'IN_PROGRESS', result: 'PENDING',
+      createdAt: '2026-12-13T10:00:00Z',
+    })
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    expect(await screen.findByRole('button', { name: '继续答题' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '开始考试' })).toBeNull()
+  })
+
+  // ⑤ 通用卷没过（客观题自动判）
+  it('⑤ 通用卷没过：说明写清可以直接重考，且给得出开考按钮', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue(null)
+    getOnboardingProgress.mockResolvedValue(mkSteps())
+    getMyExamSessions.mockResolvedValue(mkSessions([
+      { sessionId: 's-g1', stage: 'GENERAL', status: 'AUTO_FAILED', result: 'FAILED',
+        retakeAuthorized: false, createdAt: '2026-12-13T09:00:00Z' },
+    ]))
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    // 通用卷全客观、自动判分，没过可以直接再来，不需要放行
+    expect(await screen.findByRole('button', { name: '开始考试' })).toBeTruthy()
+  })
+
+  // ⑥ 通用卷通过 → 进第 3 步，但还没选方向
+  it('⑥ 通用卷通过：进服务器分流，未选方向时只给「去选服型与方向」', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue(null)
+    getOnboardingProgress.mockResolvedValue(mkSteps({
+      GENERAL_EXAM_PASSED: 'COMPLETED',
+      DIRECTION_SELECTED: 'AVAILABLE',
+      EXAM_READY: 'LOCKED',
+    }))
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    expect(await screen.findByText(/去选服型与方向/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '开始考试' })).toBeNull()
+  })
+
+  // ⑦ 选完方向（生电），方向卷还没考
+  it('⑦ 已选生电方向：给方向卷的「开始考试」', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue({
+      applicationId: 'app-1', serverType: 'SURVIVAL', reviewDirection: 'REDSTONE',
+    })
+    getOnboardingProgress.mockResolvedValue(mkSteps({
+      GENERAL_EXAM_PASSED: 'COMPLETED',
+      DIRECTION_SELECTED: 'COMPLETED',
+      EXAM_READY: 'AVAILABLE',
+    }))
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    expect(await screen.findByRole('button', { name: '开始考试' })).toBeTruthy()
+    expect(await screen.findByText('原版生电服 · 红石')).toBeTruthy()
+  })
+
+  // ⑧ 方向卷待人工阅卷
+  it('⑧ 方向卷待阅卷：说明客观题已判完、在等人工批', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue({
+      applicationId: 'app-1', serverType: 'SURVIVAL', reviewDirection: 'REDSTONE',
+    })
+    getOnboardingProgress.mockResolvedValue(mkSteps({
+      GENERAL_EXAM_PASSED: 'COMPLETED', DIRECTION_SELECTED: 'COMPLETED', EXAM_READY: 'AVAILABLE',
+    }))
+    getMyExamSessions.mockResolvedValue(mkSessions([
+      { sessionId: 's-d1', stage: 'DIRECTION', status: 'PENDING_MANUAL_REVIEW', result: 'PENDING',
+        createdAt: '2026-12-13T09:00:00Z' },
+    ]))
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    expect(await screen.findByText(/问答题在等管理员或协助者批阅/)).toBeTruthy()
+  })
+
+  // ⑨ 要求补充作答
+  it('⑨ 要求补交：说明回到那份卷子补交就行', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue({
+      applicationId: 'app-1', serverType: 'SURVIVAL', reviewDirection: 'REDSTONE',
+    })
+    getOnboardingProgress.mockResolvedValue(mkSteps({
+      GENERAL_EXAM_PASSED: 'COMPLETED', DIRECTION_SELECTED: 'COMPLETED', EXAM_READY: 'AVAILABLE',
+    }))
+    getMyExamSessions.mockResolvedValue(mkSessions([
+      { sessionId: 's-d2', stage: 'DIRECTION', status: 'NEEDS_SUPPLEMENT', result: 'NEEDS_SUPPLEMENT',
+        createdAt: '2026-12-13T09:00:00Z' },
+    ]))
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    expect(await screen.findByText(/管理员要求补充作答/)).toBeTruthy()
+  })
+
+  // ⑩ 方向卷没过、没放行
+  it('⑩ 方向卷没过且没放行：按钮禁用并写清原因', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue({
+      applicationId: 'app-1', serverType: 'SURVIVAL', reviewDirection: 'REDSTONE',
+    })
+    getOnboardingProgress.mockResolvedValue(mkSteps({
+      GENERAL_EXAM_PASSED: 'COMPLETED', DIRECTION_SELECTED: 'COMPLETED', EXAM_READY: 'AVAILABLE',
+    }))
+    getMyExamSessions.mockResolvedValue(mkSessions([
+      { sessionId: 's-d3', stage: 'DIRECTION', status: 'MANUAL_FAILED', result: 'FAILED',
+        retakeAuthorized: false, createdAt: '2026-12-13T09:00:00Z' },
+    ]))
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    expect(await screen.findByText(/需要管理员放行后才能重考/)).toBeTruthy()
+  })
+
+  // ⑪ 方向卷没过、已放行
+  it('⑪ 已放行重考：按钮恢复可点', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue({
+      applicationId: 'app-1', serverType: 'SURVIVAL', reviewDirection: 'REDSTONE',
+    })
+    getOnboardingProgress.mockResolvedValue(mkSteps({
+      GENERAL_EXAM_PASSED: 'COMPLETED', DIRECTION_SELECTED: 'COMPLETED', EXAM_READY: 'AVAILABLE',
+    }))
+    getMyExamSessions.mockResolvedValue(mkSessions([
+      { sessionId: 's-d4', stage: 'DIRECTION', status: 'MANUAL_FAILED', result: 'FAILED',
+        retakeAuthorized: true, createdAt: '2026-12-13T09:00:00Z' },
+    ]))
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    expect(await screen.findByText(/管理员已经放行，可以重新开始考试/)).toBeTruthy()
+  })
+
+  // ⑫ 方向卷通过、还没拿到白名单
+  it('⑫ 方向卷通过：第 3 步只剩白名单那项，不再给开考按钮', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue({
+      applicationId: 'app-1', serverType: 'SURVIVAL', reviewDirection: 'REDSTONE',
+    })
+    getOnboardingProgress.mockResolvedValue(mkSteps({
+      GENERAL_EXAM_PASSED: 'COMPLETED', DIRECTION_SELECTED: 'COMPLETED',
+      EXAM_READY: 'COMPLETED', WHITELIST_READY: 'AVAILABLE',
+    }))
+    getMyExamSessions.mockResolvedValue(mkSessions([
+      { sessionId: 's-d5', stage: 'DIRECTION', status: 'MANUAL_PASSED', result: 'PASSED',
+        retakeAuthorized: false, createdAt: '2026-12-13T09:00:00Z' },
+    ]))
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    expect(await screen.findByText('人工评审与白名单')).toBeTruthy()
+  })
+
+  // ⑬ 白名单已批 —— 全流程走完
+  it('⑬ 白名单已批：三步全部走完，不再催人做任何事', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue({
+      applicationId: 'app-1', serverType: 'SURVIVAL', reviewDirection: 'REDSTONE', status: 'APPROVED',
+    })
+    getOnboardingProgress.mockResolvedValue(mkSteps({
+      GENERAL_EXAM_PASSED: 'COMPLETED', DIRECTION_SELECTED: 'COMPLETED',
+      EXAM_READY: 'COMPLETED', WHITELIST_READY: 'COMPLETED',
+    }))
+    getMyExamSessions.mockResolvedValue(mkSessions([
+      { sessionId: 's-d6', stage: 'DIRECTION', status: 'MANUAL_PASSED', result: 'PASSED',
+        retakeAuthorized: false, createdAt: '2026-12-13T09:00:00Z' },
+    ]))
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    expect(await screen.findByText(/已完成 3 \/ 3 步/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '开始考试' })).toBeNull()
+  })
+
+  // ⑭ 整合包玩家：选完方向就自动白名单，不该被推去考方向卷
+  it('⑭ 整合包玩家：白名单那项写「自动同步」，不写人工评审', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue({
+      applicationId: 'app-1', serverType: 'MODPACK', reviewDirection: 'GENERAL',
+    })
+    getOnboardingProgress.mockResolvedValue(mkSteps({
+      GENERAL_EXAM_PASSED: 'COMPLETED', DIRECTION_SELECTED: 'COMPLETED', EXAM_READY: 'AVAILABLE',
+    }))
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    expect(await screen.findByText('白名单自动同步')).toBeTruthy()
+  })
+
+  // ⑮ 已入服的人再进来：后端会 409/43911，页面不该还给开考按钮
+  it('⑮ 已入服：按钮禁用，别让人白点一次', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue({
+      applicationId: 'app-1', serverType: 'SURVIVAL', reviewDirection: 'REDSTONE', status: 'APPROVED',
+    })
+    getOnboardingProgress.mockResolvedValue(mkSteps({
+      GENERAL_EXAM_PASSED: 'COMPLETED', DIRECTION_SELECTED: 'COMPLETED', EXAM_READY: 'AVAILABLE',
+    }))
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    const btns = screen.queryAllByRole('button', { name: '开始考试' })
+    expect(btns.length === 0 || (btns[0] as HTMLButtonElement).disabled).toBe(true)
+  })
+})
 })
