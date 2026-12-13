@@ -177,12 +177,16 @@ describe('ExamPage 双视图', () => {
     expect(screen.queryByText('成绩概览')).toBeNull()
   })
 
-  it('阅卷人多出待批阅段，并带出考生名字', async () => {
+  // 2026-12-13：阅卷从考核台拆走了（花蝉：「管理员可以有个单独的阅卷台模块页面」）。
+  // 考核台从此只做考生自己的一件事，别人的卷子一律在 /admin/exams 处理。
+  it('阅卷人在考核台也看不到别人的卷子，待批阅归后台阅卷台', async () => {
     currentRole = 'HELPER'
     render(<MemoryRouter><ExamPage /></MemoryRouter>)
-    expect(await screen.findByText(/待批阅的新人试卷/)).toBeTruthy()
-    expect(await screen.findByText(/新人甲/)).toBeTruthy()
-    expect(getAdminExamSessions).toHaveBeenCalled()
+    expect(await screen.findByText('我的考核记录')).toBeTruthy()
+    expect(screen.queryByText(/待批阅的新人试卷/)).toBeNull()
+    expect(screen.queryByText(/新人甲/)).toBeNull()
+    // 连队列接口都不该再请求 —— 它在考生页里已经没有任何用途
+    expect(getAdminExamSessions).not.toHaveBeenCalled()
   })
 
   it('注册记录里显示对外账号 ID，不是内部 usr_ 主键', async () => {
