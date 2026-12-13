@@ -3509,3 +3509,62 @@ const directionLabel = serverType === 'MODPACK' ? '整合包服'
 ### 还缺的（见下一节方案）
 
 A2 素材详情（后端无 `/{slug}` 路由）、A6 群入口（全仓无群号配置）、B2 成员关注（`users/me/follows` 404）、B3 可用性热力条（`server-status/history`、`snapshots` 均 502）。这几项都要动后端，不属「零后端改动」。
+
+---
+
+## 2026-12-14 凌晨：B3 事故时间线 / B4 Cmd+K / 显示名契约
+
+### B3 可用性 — 挖出一个字段名 bug
+
+状态页的「查看历史快照」展开后是一排「— · UNKNOWN · 在线 0」。不是没数据（快照有 645 条），是**字段名读错了**：
+
+- 页面读 `capturedAt` / `overallStatus`，后端实际给的是 `checkedAt` / `status`
+- 两个字段都不存在 → 全部 `undefined` → 渲染成一排占位符。**把字段名错误伪装成「数据就是这样」**，和地图那次 `pageSize=200` 的坑一个性质
+
+改成真实字段后显示「时间 · 实例名 · 状态 · 3/20 · 12ms · 降级」。
+
+另外接上了 `GET /server-status/outages`（公开、实调 200）的过往事故时间线：标题、严重度、状态、起止时间。空列表时写的是「还没有记录过事故，这**不是**一切正常的证明」——不能把「没记录」讲成「没出过事」。
+
+**90 天 uptime 热力条没做，故意的**：快照只有两小时量、`status` 全是 `UNKNOWN`（seed 地址 `v4.mc-4.beiming.games` ping 不通）。画出来是假的，等真探测接上再说。
+
+### B4 Cmd+K 命令面板
+
+`components/common/CommandPalette.tsx`，挂在 `AppProviders`（在 `BrowserRouter` 内，`useNavigate` 可用）：
+
+- 18 个页面内置清单，纯本地匹配，敲字立刻出；
+- 输入 ≥2 字才打 `GET /api/v1/search`（Lucene 中英 + 拼音），防抖 220ms；
+- 搜索挂了**单独弹一条**「全文搜索没连上，下面只有页面跳转结果」——不能因为本地结果还在，就让失败噤声；
+- 最近搜索存 localStorage 5 条；↑↓ 选、回车去、Esc 关。
+
+**发现但没修的缺口**：`/search` 只覆盖 `content` 和 `guide` 两个 scope。社区帖子、活动、更新日志、资源都没进索引（实测搜「活动」只命中 content）。要扩索引是后端活，单独排期。
+
+### 显示名：契约测试拦住了一次错误设计
+
+私信和工单里对方/作者显示成 `usr_a763`、`usr_abc123456…` 长串。我先给 `/profile/members` 补了 `userId` 字段，**结果契约测试直接红**：
+
+```
+assertThat(list.toString()).doesNotContain("adminNote", "authRolesSnapshot", "authUserStatusSnapshot", "userId");
+```
+
+公开成员名录**明令禁止**下发 `userId`，这是隐私边界。我那个改法把管理端字段漏给了公开接口，是错的，已回滚。
+
+正确做法（已落地）：
+
+- 新增 `core/AccountDisplayNameLookup`（`displayNameOf(userId)`），由 profile 实现（`ProfileStore.displayNameSnapshotByUserId`），
+- `DirectMessageModule` 用 `ObjectProvider` **运行时取**（构造期直接注入会跟 profile 形成 Spring 循环依赖），
+- `GET /messages/conversations` 下发 `peerDisplayName`，前端优先用它、落空才退化成短标识。
+- 工单作者名同理，用成员名录映射兜底（`displayNameSnapshot` 空或还是 `usr_` 才用名录名）。
+
+### 关于「假部署」
+
+中途发现页面加载的是 `index-Cvo72QhS.js`，而宿主 dist 是 `index-DFgy_QeM.js`——**之前几次 `docker compose up` 根本没把新产物送进去**，容器一直跑旧镜像却显示 `healthy`。
+
+Dockerfile 是 `COPY dist ./`，所以顺序必须固定：`npm run build`（生成 dist）→ `docker compose build --no-cache frontend` → `up -d --force-recreate`。
+
+**验证只认这条**：`docker exec beiming-frontend ls /usr/share/beiming-frontend/assets/` 的 `index-*.js` 与宿主 `frontend/dist/assets/index-*.js` 同名。`healthy` 和 `Up` 都不算数。
+
+### 验收
+
+- 前端全量：**99 文件 / 531 例全绿**
+- 后端：`BusinessCoreProfileApiContractTest` + `DirectMessageDatabaseFlowIntegrationTest` 全过
+- 提交：`1e9ce16`（状态页字段修复）、`fbe281a`（Cmd+K）、`d5d76cc`（显示名契约）、`bc259bc`（测试修正）
