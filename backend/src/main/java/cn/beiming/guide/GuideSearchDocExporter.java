@@ -15,7 +15,7 @@ import java.util.Map;
  * 指南文章压根不在索引里 —— 花蝉搜「全物品」什么都搜不到就是这个原因。
  */
 @Component
-public class GuideSearchDocExporter {
+public class GuideSearchDocExporter implements cn.beiming.core.SiteEntrySource {
 
     private final GuideStore store;
 
@@ -25,5 +25,10 @@ public class GuideSearchDocExporter {
 
     public List<Map<String, Object>> exportDocs() {
         return store.indexDocs();
+    }
+
+    @Override
+    public List<cn.beiming.core.SiteEntry> siteEntries() {
+        return store.siteEntries();
     }
 }

@@ -892,6 +892,20 @@ PostgreSQL 是 `attendance` 正式持久化验收依据。成功写接口必须�
 
 `online-map` 的元数据（provider、世界、图层、marker、区域、健康快照）已经落 PostgreSQL：迁移 `V35__create_onlinemap_snapshot.sql` 建 `online_map_snapshot` 单行 jsonb 快照（主键固定 `default`），写请求响应 2xx 后由 `OnlineMapSnapshotFlushFilter` 整包覆盖写，启动时 `@PostConstruct` 先回读快照 —— 有快照就不再写入 seed 的两条演示数据。`GET /admin/ops/summary` 的 `storageMode` 在数据库可用时为 `POSTGRESQL_PRIMARY`，无 JDBC 的切片测试仍是 `IN_MEMORY`。`productionGaps` 里的 `REAL_PERSISTENCE_NOT_CONNECTED` 只在这类无数据库上下文时出现；`REAL_PROVIDER_HTTP_NOT_CONNECTED`、`REAL_MARKER_SYNC_NOT_CONNECTED`、`REAL_TILE_PROXY_FORBIDDEN` 和 `REAL_DEPENDENCY_HTTP_NOT_CONNECTED` 仍是真实缺口（还没有接真实地图服务商的 HTTP 适配与 marker 同步）。正式验收仍需在真实 provider HTTP 适配、真实 tile 代理和真实 HTTP 加 SQL 校验补齐后重新完成。
 
+## 站点发现接口（sitemap / robots / feed）
+
+这三个接口必须挂在站点根路径，不进入 `/api/v1` 前缀，也不需要登录；它们只服务搜索引擎与 RSS 阅读器，不参与业务契约。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/sitemap.xml` | 站点地图。收录首页、公开公告、公开指南、公开活动、公开更新日志；每条带 `loc`，有更新时间时带 `lastmod`（ISO-8601）。 |
+| GET | `/robots.txt` | 放行 `/`，禁止 `/admin`、`/me`、`/ops`、`/api/`，并给出 `Sitemap:` 绝对地址。 |
+| GET | `/feed.xml` | RSS 2.0，按更新时间倒序取最近 20 条公开内容。字段为 `title`、`link`、`guid`、`description`、`pubDate`。 |
+
+站点根地址由配置 `beiming.site.base-url` 提供，默认 `https://beiming.games`；本地联调可在 `application.yml` 或环境变量覆盖。条目来源由各模块实现 `cn.beiming.core.SiteEntrySource` 提供，聚合层通过 `ApplicationContext` 运行时取 bean，避免跨模块构造器依赖成环。
+
+边界：sitemap 只收录有前台详情页的内容类型（公告走 `/announcements/{id}`，其它内容类型没有详情路由，不收录）；详情页的运行时 `og:*` 由前端 `useDocumentMeta` 写入，服务端不提供 SSR。
+
 ## 模块健康与自检端点
 
 各聚合模块还暴露一组探活与自检端点，供后台「模块状态」页和运维脚本使用，不参与业务契约，返回统一信封。

@@ -1162,6 +1162,17 @@ class ActivityStore {
         this.persistence = persistence;
     }
 
+    /** sitemap 用：公开可见活动的稳定列表。 */
+    java.util.List<cn.beiming.core.SiteEntry> siteEntries() {
+        java.util.List<cn.beiming.core.SiteEntry> rows = new java.util.ArrayList<>();
+        for (ActivityRecord activity : activities.values()) {
+            if (!activity.isPublicVisible()) continue;
+            String lastmod = activity.updatedAt == null ? activity.startAt : activity.updatedAt;
+            rows.add(new cn.beiming.core.SiteEntry("/activities/" + activity.activityId, activity.title, activity.summary, lastmod, "activity"));
+        }
+        return rows;
+    }
+
     @PostConstruct
     void postConstruct() {
         seed();
@@ -1229,8 +1240,11 @@ class ActivityStore {
         if (activities.values().stream().anyMatch(activity -> activity.slug.equals(slug))) {
             throw new ApiException(HttpStatus.CONFLICT, 49619, "activity slug exists");
         }
-        Instant start = Instant.parse(text(body, "startAt", "2026-06-01T12:00:00Z"));
-        Instant end = Instant.parse(text(body, "endAt", "2026-06-01T14:00:00Z"));
+        // 没传时间时按「现在 +1h / +3h」兜底。写死 2026-06-01 会让新建活动一创建就是过去时，
+        // 报名窗口、排序、状态机全跟着错。
+        Instant defaultStart = Instant.now().plusSeconds(3600);
+        Instant start = Instant.parse(text(body, "startAt", defaultStart.toString()));
+        Instant end = Instant.parse(text(body, "endAt", defaultStart.plusSeconds(7200).toString()));
         if (!end.isAfter(start)) {
             throw new ApiException(HttpStatus.BAD_REQUEST, 40001, "invalid activity time");
         }

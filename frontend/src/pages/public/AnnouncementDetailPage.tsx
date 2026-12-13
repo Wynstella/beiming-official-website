@@ -12,6 +12,7 @@ import { InkStroke } from '../../components/common/InkStroke'
 import { Prose } from '../../components/content/Prose'
 import { AdjacentNav } from '../../components/content/navigation'
 import { useRequest } from '../../hooks/useRequest'
+import { useDocumentMeta } from '../../app/useDocumentMeta'
 import { getCategories, getContentDetail, getContentItems } from '../../api/modules/public'
 import {
   approveAdminContent,
@@ -88,6 +89,8 @@ export function AnnouncementDetailPage() {
   const initialTitle = (location.state as { title?: string } | null)?.title
   const [reloadKey, setReloadKey] = useState(0)
   const { data, loading, error, run } = useRequest<AnnouncementDetail>()
+
+  useDocumentMeta(data ? { title: `${data.title} · 北冥`, description: data.summary, type: 'article' } : null)
   const { data: list, run: runList } = useRequest<PageResult<AnnouncementBrief>>()
 
   const { user } = useAuth()

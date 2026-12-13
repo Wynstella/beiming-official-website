@@ -302,7 +302,7 @@ class AttendanceController {
 class AttendanceStore {
     /** 保留给可能的演示数据；运行时字段一律走 nowIso()。
      *  以前 33 处引用它，考勤发放、调整、候选、扣除的时间全停在 2026-05-23T12:00:00Z。 */
-    private static final String NOW = "2026-05-23T12:00:00Z";
+
     /** 运行时的真实时间戳（UTC 带 Z）。 */
     private static String nowIso() { return java.time.Instant.now().toString(); }
     private static final Set<String> ACCOUNT_STATUSES = Set.of("PENDING_INITIALIZATION", "ACTIVE", "FROZEN", "REMOVAL_CANDIDATE", "REMOVED", "ARCHIVED");

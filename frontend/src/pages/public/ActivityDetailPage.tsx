@@ -12,6 +12,7 @@ import { InkStroke } from '../../components/common/InkStroke'
 import { Prose } from '../../components/content/Prose'
 import { AdjacentNav } from '../../components/content/navigation'
 import { useRequest } from '../../hooks/useRequest'
+import { useDocumentMeta } from '../../app/useDocumentMeta'
 import { useAuthStore } from '../../store/authStore'
 import { ActivityAdminDrawer } from '../../components/activity/ActivityAdminDrawer'
 import {
@@ -73,6 +74,8 @@ export function ActivityDetailPage() {
   const { id } = useParams<{ id: string }>()
   const [reloadKey, setReloadKey] = useState(0)
   const { data, loading, error, run } = useRequest<ActivityDetail>()
+
+  useDocumentMeta(data ? { title: `${data.title} · 北冥`, description: data.summary, type: 'article' } : null)
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
   const role = useAuthStore((s) => s.user?.role)
   const canStaff = role === 'HELPER' || role === 'ADMIN' || role === 'OWNER'

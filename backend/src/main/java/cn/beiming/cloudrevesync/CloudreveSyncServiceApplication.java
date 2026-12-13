@@ -1096,7 +1096,8 @@ class CloudreveShare {
     final boolean passwordRequired;
     final boolean downloadAvailable;
     final String createdAt = Instant.now().toString();
-    String expiresAt = "2026-12-31T00:00:00Z";
+    /** 真实过期时间由 provider 解析结果写入；没有解析到就是 null，不编一个「年底到期」。 */
+    String expiresAt;
     String lastResolvedAt;
     String lastCheckedAt = createdAt;
 

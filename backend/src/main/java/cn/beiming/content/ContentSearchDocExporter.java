@@ -12,7 +12,7 @@ import java.util.Map;
  * 业务字段仍由 Store 决定，search 包不碰内容模块的内部结构。
  */
 @Component
-public class ContentSearchDocExporter {
+public class ContentSearchDocExporter implements cn.beiming.core.SiteEntrySource {
 
     private final ContentStore store;
 
@@ -22,5 +22,10 @@ public class ContentSearchDocExporter {
 
     public List<Map<String, Object>> exportDocs() {
         return store.indexDocs();
+    }
+
+    @Override
+    public List<cn.beiming.core.SiteEntry> siteEntries() {
+        return store.siteEntries();
     }
 }

@@ -24,6 +24,7 @@ import { InkStroke } from '../../components/common/InkStroke'
 import { Prose } from '../../components/content/Prose'
 import { AdjacentNav } from '../../components/content/navigation'
 import { useRequest } from '../../hooks/useRequest'
+import { useDocumentMeta } from '../../app/useDocumentMeta'
 import { getChangelogRelease, getChangelogReleases } from '../../api/modules/public'
 import { ROUTES } from '../../constants/routes'
 import { changelogTypeLabel, impactLabel } from '../../components/content/format'
@@ -81,6 +82,8 @@ export function ChangelogDetailPage() {
   const { id } = useParams<{ id: string }>()
   const [reloadKey, setReloadKey] = useState(0)
   const { data, loading, error, run } = useRequest<ChangelogReleaseDetail>()
+
+  useDocumentMeta(data ? { title: `${data.title} · 北冥`, description: data.summary, type: 'article' } : null)
   const { data: list, run: runList } = useRequest<PageResult<ReleaseBrief>>()
   const { user } = usePermissions()
   const [adminOpen, setAdminOpen] = useState(false)

@@ -1503,6 +1503,17 @@ class ContentStore {
         return entries;
     }
 
+    /** sitemap 用：只出有前台详情页的公告（其它类型没有对应路由，进了 sitemap 就是 404）。 */
+    synchronized java.util.List<cn.beiming.core.SiteEntry> siteEntries() {
+        java.util.List<cn.beiming.core.SiteEntry> rows = new ArrayList<>();
+        for (ContentItem item : items.values()) {
+            if (!publicVisible(item) || !"ANNOUNCEMENT".equals(item.type)) continue;
+            String lastmod = item.updatedAt == null ? null : item.updatedAt.toString();
+            rows.add(new cn.beiming.core.SiteEntry("/announcements/" + item.contentId, item.title, item.summary, lastmod, "announcement"));
+        }
+        return rows;
+    }
+
     synchronized Map<String, Object> adminItems(Map<String, String> query) {
         Query page = query(query, Set.of("createdAt_desc", "updatedAt_desc", "publishedAt_desc", "title_asc"), "createdAt_desc");
         List<Map<String, Object>> rows = items.values().stream()

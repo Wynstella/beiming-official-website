@@ -180,7 +180,8 @@ class AdminController {
 
 class AdminStore {
     /** 仅用于 seed 演示数据的固定时间；任何运行时字段都必须用 nowIso()，不得引用这个常量。 */
-    static final String NOW = "2026-05-22T12:00:00Z";
+    /** 仅 seed() 演示数据使用；运行时不得引用。演示数据的固定时间不该跟着刷成「刚刚」。 */
+    static final String SEED_NOW = "2026-05-22T12:00:00Z";
 
     /** 运行时真实时间戳（ISO-8601 UTC，带 Z）。健康检查、聚合、设置写入一律用它。 */
     static String nowIso() {
@@ -1413,9 +1414,9 @@ class AdminStore {
         row.put("targetRoute", route);
         row.put("targetApi", api);
         row.put("readOnly", true);
-        row.put("createdAt", NOW);
-        row.put("updatedAt", NOW);
-        row.put("indexedAt", NOW);
+        row.put("createdAt", SEED_NOW);
+        row.put("updatedAt", SEED_NOW);
+        row.put("indexedAt", SEED_NOW);
         return row;
     }
 
@@ -1465,8 +1466,8 @@ class AdminStore {
         row.put("reasonSummary", "sanitized reason");
         row.put("failureReason", "FAILED".equals(result) ? "sanitized failure" : null);
         row.put("targetRoute", "API_GATEWAY".equals(source) ? "/admin/platform/api-gateway" : frontendRoute(source));
-        row.put("indexedAt", NOW);
-        row.put("createdAt", NOW);
+        row.put("indexedAt", SEED_NOW);
+        row.put("createdAt", SEED_NOW);
         return row;
     }
 }

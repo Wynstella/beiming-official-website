@@ -1678,6 +1678,16 @@ class GuideStore {
         return rows;
     }
 
+    /** sitemap 用：公开可见的指南，路径与前台 /guides/:id 一致。 */
+    java.util.List<cn.beiming.core.SiteEntry> siteEntries() {
+        java.util.List<cn.beiming.core.SiteEntry> rows = new java.util.ArrayList<>();
+        for (GuideArticle guide : guides.values()) {
+            if (!isPublicVisible(guide)) continue;
+            rows.add(new cn.beiming.core.SiteEntry("/guides/" + guide.guideId, guide.title, guide.summary, guide.updatedAt, "guide"));
+        }
+        return rows;
+    }
+
     private List<GuideArticle> visibleGuides(HttpServletRequest request) {
         return guides.values().stream().filter(this::isPublicVisible).sorted(publicComparator(null)).toList();
     }
@@ -2101,6 +2111,8 @@ class GuideArticle {
     List<String> externalChannelIds = new ArrayList<>();
     Map<String, Object> maintainer = new LinkedHashMap<>();
     int currentVersion = 1;
+    // 下面这组时间默认值只服务 seed() 演示数据与快照回退兜底；
+    // 新建稿一律由 articleFromBody() 显式覆盖（visibleFrom/visibleUntil/verifiedAt/expiresAt/createdAt/updatedAt）。
     String visibleFrom = "2026-05-01T00:00:00Z";
     String visibleUntil = "2026-12-31T00:00:00Z";
     String verifiedAt = "2026-05-20T00:00:00Z";

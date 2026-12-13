@@ -11,6 +11,7 @@ import { GuideInlineEditor } from '../../components/guide/GuideInlineEditor'
 import { stripGuideMarks } from '../../lib/guideTitle'
 import { Prose } from '../../components/content/Prose'
 import { useRequest } from '../../hooks/useRequest'
+import { useDocumentMeta } from '../../app/useDocumentMeta'
 import { useAuth } from '../../hooks/useAuth'
 import { describeApiError } from '../../api/errorMessages'
 import { ApiError } from '../../types/api'
@@ -235,6 +236,7 @@ export function GuideDetailPage() {
   const initialTitle = (location.state as { title?: string } | null)?.title
   const { data, loading, error, run } = useRequest<GuideDetailView>()
 
+  useDocumentMeta(data ? { title: `${data.title} · 北冥`, description: data.summary, type: 'article' } : null)
   useEffect(() => { if (id) run(() => getGuideDetail(id)) }, [run, id])
 
   const body = data?.body || data?.content || ''

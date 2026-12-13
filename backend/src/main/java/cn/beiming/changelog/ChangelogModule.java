@@ -1091,6 +1091,17 @@ class ChangelogStore {
     private final AtomicInteger bookmarkSeq = new AtomicInteger(1);
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    /** sitemap 用：已公开的更新日志。 */
+    java.util.List<cn.beiming.core.SiteEntry> siteEntries() {
+        java.util.List<cn.beiming.core.SiteEntry> rows = new java.util.ArrayList<>();
+        for (ChangelogReleaseRecord release : releases.values()) {
+            if (!release.isPublicVisible()) continue;
+            String lastmod = release.updatedAt == null ? release.releasedAt : release.updatedAt;
+            rows.add(new cn.beiming.core.SiteEntry("/changelog/" + release.releaseId, release.title, release.summary, lastmod, "changelog"));
+        }
+        return rows;
+    }
+
     @PostConstruct
     void seed() {
         ChangelogReleaseRecord release = new ChangelogReleaseRecord("chg-seed-public", "seed-public", "v1.20.4-seed", "北冥服务器种子更新", "公开种子更新日志", "SERVER_VERSION");
