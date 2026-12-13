@@ -13,7 +13,7 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  User, ShieldCheck, Bell, ClipboardCheck, ClipboardList, Gamepad2, Ticket, FileText, MessageSquare,
+  User, ShieldCheck, Bell, ClipboardCheck, ClipboardList, Gamepad2, Ticket, FileText, MessageSquare, LifeBuoy,
 } from 'lucide-react'
 import { ROUTES } from '../../constants/routes'
 import { useCurrentUser } from '../../hooks/useCurrentUser'
@@ -26,6 +26,7 @@ const NAV = [
   { label: '我的内容', to: ROUTES.MY_CONTENT, icon: FileText },
   { label: '账号安全', to: ROUTES.SECURITY, icon: ShieldCheck },
   { label: '私信', to: ROUTES.MESSAGES, icon: MessageSquare },
+  { label: '我的工单', to: ROUTES.MY_TICKETS, icon: LifeBuoy },
   { label: '通知', to: ROUTES.NOTIFICATIONS, icon: Bell },
   { label: '考核', to: ROUTES.MY_EXAMS, icon: ClipboardCheck },
   { label: '白名单', to: ROUTES.MY_WHITELIST, icon: ClipboardList },

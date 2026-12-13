@@ -113,9 +113,19 @@ export const getMyReports = (params?: Record<string, string | number | undefined
   get<PageResult<MyContentReport>>(ep.community.meReports(), { params })
 
 // ── 工单 ──
-export const getMyTickets = () => get<unknown>(ep.community.meTickets())
+/**
+ * 我的工单（2026-12-14 接页面时补齐）。
+ * 原来只有 list/create/detail 三个，回复和关闭在后端早有路由
+ * （PATCH /me/tickets/{id}、POST /me/tickets/{id}/close），前端一直没封装。
+ */
+export const getMyTickets = (params?: { page?: number; pageSize?: number; status?: string }) =>
+  get<PageResult<unknown>>(ep.community.meTickets(), { params })
 export const createTicket = (body: unknown) => post<unknown>(ep.community.meTickets(), body)
 export const getMyTicket = (ticketId: string) => get<unknown>(ep.community.meTicket(ticketId))
+export const replyMyTicket = (ticketId: string, body: unknown) => patch<unknown>(ep.community.meTicket(ticketId), body)
+export const closeMyTicket = (ticketId: string, body: unknown) => post<unknown>(ep.community.meTicketClose(ticketId), body)
+/** 语义别名：页面里读起来更顺，避免 createTicket 和 createMyTicket 两套命名打架。 */
+export const createMyTicket = createTicket
 
 // ── 活动（用户侧） ──
 export const getMyRegistrations = () => get<unknown>(ep.activity.meRegistrations())

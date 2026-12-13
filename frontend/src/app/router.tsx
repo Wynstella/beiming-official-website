@@ -65,6 +65,7 @@ import { SecurityPage } from '../pages/account/SecurityPage'
 import { OnboardingPage } from '../pages/account/OnboardingPage'
 import { ExamPage } from '../pages/account/ExamPage'
 import { MyContentPage } from '../pages/account/MyContentPage'
+import { MyTicketsPage } from '../pages/account/MyTicketsPage'
 import { WhitelistPage } from '../pages/account/WhitelistPage'
 import { InvitationsPage } from '../pages/account/InvitationsPage'
 import { AttendancePage } from '../pages/account/AttendancePage'
@@ -275,6 +276,7 @@ export function AppRouter() {
       {shellAccount(ROUTES.SECURITY, <ProtectedRoute><SecurityPage /></ProtectedRoute>, direction)}
       {shell(ROUTES.ONBOARDING, <ProtectedRoute><OnboardingPage /></ProtectedRoute>, direction)}
       {shellAccount(ROUTES.MY_CONTENT, <ProtectedRoute><MyContentPage /></ProtectedRoute>, direction)}
+      {shellAccount(ROUTES.MY_TICKETS, <ProtectedRoute><MyTicketsPage /></ProtectedRoute>, direction)}
       {shellAccount(ROUTES.MY_EXAMS, <ProtectedRoute><ExamPage /></ProtectedRoute>, direction)}
       {/* 2026-12-06 花蝉：「考核台应该有独立的页面，不能复用个人信息页」—— /exam 走站内普通壳，
           不再套 AccountLayout；/me/exams 仍是个人中心里的记录页。 */}

@@ -35,6 +35,7 @@ export const ROUTES = {
   PROFILE: '/me/profile',
   /** 我的内容（2026-12-08）：我的帖子 / 收藏 / 举报三合一一页。 */
   MY_CONTENT: '/me/content',
+  MY_TICKETS: '/me/tickets',
   NOTIFICATIONS: '/me/notifications',
   SECURITY: '/me/security',
   ONBOARDING: '/me/onboarding',
