@@ -47,6 +47,7 @@ const NAV_ITEMS: NavItem[] = [
     items: [
       { label: '资源下载', to: ROUTES.RESOURCES },
       { label: '素材库', to: ROUTES.MATERIALS },
+      { label: '在线地图', to: ROUTES.MAP },
     ],
   },
 ]

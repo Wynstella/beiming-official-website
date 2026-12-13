@@ -50,6 +50,7 @@ import { ServerStatusPage } from '../pages/public/ServerStatusPage'
 import { MemberListPage } from '../pages/public/MemberListPage'
 import { MemberDetailPage } from '../pages/public/MemberDetailPage'
 import { MaterialListPage } from '../pages/public/MaterialListPage'
+import { OnlineMapPage } from '../pages/public/OnlineMapPage'
 import { ActivityListPage } from '../pages/public/ActivityListPage'
 import { ActivityDetailPage } from '../pages/public/ActivityDetailPage'
 import { CalendarPage } from '../pages/public/CalendarPage'
@@ -241,6 +242,7 @@ export function AppRouter() {
       {shell(ROUTES.MEMBERS, ctx(<MemberListPage />), direction)}
       {shell(ROUTES.MEMBER_DETAIL, ctx(<MemberDetailPage />), direction)}
       {shell(ROUTES.MATERIALS, <MaterialListPage />, direction)}
+      {shell(ROUTES.MAP, <OnlineMapPage />, direction)}
       {shell(ROUTES.ACTIVITIES, <ActivityListPage />, direction)}
       {shell(ROUTES.ACTIVITY_DETAIL, <ActivityDetailPage />, direction)}
       {shell(ROUTES.CALENDAR, ctx(<CalendarPage />), direction)}

@@ -486,7 +486,92 @@ export const getChangelogRelease = (releaseIdOrSlug: string) => get<unknown>(ep.
 export const getChangelogLatest = () => get<unknown>(ep.changelog.latest())
 
 // ── 在线地图 ──
-export const getOnlineMapOverview = () => get<unknown>(ep.onlineMap.overview())
+/**
+ * 2026-12-14：五个公开读接口（providers/worlds/layers/markers/regions）实调全 200，
+ * 而 `GET /online-map/overview` 走的是前缀裸路径、会掉进网关兜底转发返回 502/46210。
+ * 所以页面不要用 overview，按资源分别取，缺哪个降级哪个。
+ */
+export interface MapProvider {
+  providerId: string
+  providerType?: string
+  displayName?: string
+  publicBaseUrl?: string
+  embedUrl?: string
+  status?: string
+  healthStatus?: string
+  worldCount?: number
+  markerCount?: number
+  regionCount?: number
+  degradeReasons?: string[]
+  sortOrder?: number
+}
+export interface MapWorld {
+  worldId: string
+  providerId?: string
+  worldName?: string
+  dimension?: string
+  displayName?: string
+  bounds?: { minX: number; maxX: number; minZ: number; maxZ: number }
+  renderStatus?: string
+  sortOrder?: number
+}
+export interface MapLayer {
+  layerId: string
+  providerId?: string
+  worldId?: string
+  displayName?: string
+  layerType?: string
+  status?: string
+  defaultVisible?: boolean
+  toggleable?: boolean
+  visibility?: string
+  styleSummary?: { color?: string }
+  sortOrder?: number
+}
+export interface MapMarker {
+  markerId: string
+  providerId?: string
+  worldId?: string
+  layerId?: string
+  markerType?: string
+  title?: string
+  summary?: string
+  position?: { x: number; y: number; z: number }
+  iconRef?: { url?: string }
+  styleSummary?: { color?: string }
+  visibility?: string
+  status?: string
+}
+export interface MapRegion {
+  regionId: string
+  providerId?: string
+  worldId?: string
+  layerId?: string
+  title?: string
+  summary?: string
+  points?: Array<{ x: number; z: number }>
+  minY?: number
+  maxY?: number
+  styleSummary?: { fill?: string }
+  visibility?: string
+  status?: string
+}
+
+const mapPageList = async <T,>(url: string, params?: Record<string, string | number | boolean | undefined>) => {
+  const raw = await get<PageResult<T>>(url, { params })
+  return raw?.items ?? []
+}
+
+export const getMapProviders = (params?: { pageSize?: number }) =>
+  mapPageList<MapProvider>(ep.onlineMap.providers(), { page: 1, pageSize: params?.pageSize ?? 50 })
+export const getMapWorlds = (params?: { pageSize?: number }) =>
+  mapPageList<MapWorld>(ep.onlineMap.worlds(), { page: 1, pageSize: params?.pageSize ?? 100 })
+export const getMapLayers = (params?: { pageSize?: number }) =>
+  mapPageList<MapLayer>(ep.onlineMap.layers(), { page: 1, pageSize: params?.pageSize ?? 100 })
+export const getMapMarkers = (params?: { pageSize?: number }) =>
+  mapPageList<MapMarker>(ep.onlineMap.markers(), { page: 1, pageSize: params?.pageSize ?? 200 })
+export const getMapRegions = (params?: { pageSize?: number }) =>
+  mapPageList<MapRegion>(ep.onlineMap.regions(), { page: 1, pageSize: params?.pageSize ?? 100 })
 export const getOnlineMapEmbed = () => get<unknown>(ep.onlineMap.embed())
 
 // ── 成员 ──
