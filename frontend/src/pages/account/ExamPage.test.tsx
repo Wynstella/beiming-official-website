@@ -168,8 +168,8 @@ describe('ExamPage 双视图', () => {
     render(<MemoryRouter><ExamPage /></MemoryRouter>)
 
     // 2026-12-06 起三卡（当前阶段 / 成绩概览 / 重考）已撤，改成「二加一」：
-    // 左栏三步引导线 + 右栏当前步。空态要验的是「结构还在、没有假成绩」。
-    expect(await screen.findByText('考籍登记表')).toBeTruthy()
+    // 三段进度 + 当前这一步的大卡。空态要验的是「结构还在、没有假成绩」。
+    expect(await screen.findByText(/当前办理/)).toBeTruthy()
     expect(screen.getAllByText('准入登记').length).toBeGreaterThan(0)
     expect(screen.getAllByText('通用测试').length).toBeGreaterThan(0)
     expect(screen.getAllByText('服务器分流').length).toBeGreaterThan(0)
@@ -203,8 +203,8 @@ describe('ExamPage 双视图', () => {
     expect(await screen.findByRole('heading', { name: '考核台' })).toBeTruthy()
     expect(screen.queryByText('注册记录')).toBeNull()
     expect(screen.queryByText('丙午-0001')).toBeNull()
-    // 考核本体还在：三步引导线与开始入口不能因为独立页被砍掉
-    expect(await screen.findByText('考籍登记表')).toBeTruthy()
+    // 考核本体还在：三段进度与当前步大卡不能因为独立页被砍掉
+    expect(await screen.findByText(/当前办理/)).toBeTruthy()
     expect(screen.getAllByText('准入登记').length).toBeGreaterThan(0)
     // 2026-12-13：没填申请时行动卡不再甩「开始考试」，而是直接指路去申请
     expect(screen.getByRole('link', { name: /去填「入服申请」/ })).toBeTruthy()
@@ -217,8 +217,8 @@ describe('ExamPage 双视图', () => {
     getCurrentWhitelistApplication.mockResolvedValue(null)
     render(<MemoryRouter><ExamPage /></MemoryRouter>)
 
-    expect(await screen.findByText(/当前没有进行中的考试/)).toBeTruthy()
-    expect(await screen.findByText(/还没有入服申请/)).toBeTruthy()
+    expect(await screen.findByText(/先填一份入服申请/)).toBeTruthy()
+    expect(await screen.findByText(/先填一份入服申请/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: '开始考试' })).toBeNull()
     expect(screen.getByRole('link', { name: /去填「入服申请」/ })).toBeTruthy()
     // 一个请求都不该发出去
@@ -368,12 +368,11 @@ describe('ExamPage 双视图', () => {
     })
     render(<MemoryRouter><ExamPage /></MemoryRouter>)
 
-    // 停在第 1 步：登记表出来、当前步标题是「准入登记」
-    expect(await screen.findByText('考籍登记表')).toBeTruthy()
-    // 清单默认不展开（花蝉 2026-12-06：点开才显示），所以清单项此刻不在页面上
-    expect(screen.queryByText('阅读并确认服务器守则')).toBeNull()
-    // 点开当前步，清单才出来
-    fireEvent.click(screen.getAllByText('准入登记')[0])
+    // 停在第 1 步：当前步大卡出来、标题是「准入登记」
+    expect(await screen.findByText(/当前办理/)).toBeTruthy()
+    // 2026-12-13 重排：清单不再「点开才展开」——只展开当前这一步，
+    // 所以当前步的四个登记项直接就在页面上
     expect(await screen.findByText('阅读并确认服务器守则')).toBeTruthy()
+    expect(screen.getByText('确认个人资料')).toBeTruthy()
   })
 })
