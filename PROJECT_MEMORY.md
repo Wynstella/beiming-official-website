@@ -3568,3 +3568,46 @@ Dockerfile 是 `COPY dist ./`，所以顺序必须固定：`npm run build`（生
 - 前端全量：**99 文件 / 531 例全绿**
 - 后端：`BusinessCoreProfileApiContractTest` + `DirectMessageDatabaseFlowIntegrationTest` 全过
 - 提交：`1e9ce16`（状态页字段修复）、`fbe281a`（Cmd+K）、`d5d76cc`（显示名契约）、`bc259bc`（测试修正）
+
+### 2026-12-14 凌晨 收尾：全量绿 + 优化方案
+
+- 前端全量：**99 文件 / 531 例全绿**（`vitest run --no-file-parallelism`）
+- 后端全量：**895 例 0 失败**（`mvn clean test`，BUILD SUCCESS）
+- 推送：`77429ae..17b5879` → origin/main
+- 真机验证：私信会话对方名显示 `admin`（不再是 `usr_a763`）；容器与宿主产物同名 `index-DPSfUEKV.js`
+
+优化方案落在 `.local-docs/optimization-plan-2026-12-14.md`（不进仓库）。四条真问题：
+
+1. **部署链会静默跑旧代码** —— 建议补 `scripts/deploy-frontend.sh` 串三步且结尾比对产物；
+2. **`/search` 只索引 content+guide 两个 scope** —— Cmd+K 做完了但搜不到社区/活动/日志，是后端活；
+3. **server-status 的 `/history` `/snapshots` `/uptime` 全 502** —— uptime 热力条无数据源，探测开关默认关；
+4. **素材库没有详情接口** —— 列表 200，没有 `/{slug}`，点进去无处可去（真「零后端改动做不了」）。
+
+**盘点结论：75 个前端页面全部挂载，不存在「有页面没入口」的缺口。** 投票前端（`PollCard` / `PollListPage` / `PollDetailPage` / `NewPollPage`）早已完整，后端 `pollView` 的 `myOptions` / `resultsVisibility` 也早已修好——那条「前端零代码」的旧结论已作废。
+
+## 2026-12-14 二次收尾：假部署是真的，没那么容易治
+
+上面 P0 说「补个脚本就治住了」，实际验证下来**这个判断太乐观**。这一轮又栽了一次：
+
+`docker compose build backend` 失败在 Dockerfile 里的一道守卫 —— **源码 mtime 比 jar 新就拒绝打包**。守卫本身是对的（防止把旧 jar 装进新镜像），但表现是：`BE=1` 之后整条 `&&` 链断掉，`up -d` 根本没执行，容器**继续 `healthy` 地跑旧代码**。
+
+所以真部署的正确顺序是四步，缺一步都是假部署：
+
+```
+mvn package -DskipTests      # 先让 jar 比源码新，守卫才放行
+docker compose build backend
+docker compose up -d backend
+# 验证：docker exec ... ls /app/*.jar 的 mtime == 宿主 target/*.jar 的 mtime
+```
+
+前端同理，且**必须 `--no-cache`**：`COPY dist ./` 这一层会命中缓存，改了 dist 也不重建。
+
+**判据再收紧**：不看 `healthy`、不看 `Up`、不看命令 exit 0，只认「容器内产物 hash 与宿主一致」。前端比 `index-*.js` 文件名，后端比 jar 的字节数。
+
+这条经验已更新进知识库反思卡，别下次又当成「跑个命令就行」。
+
+## 2026-12-14 三、验证顺序也有坑
+
+`mvn test` 全量**必须先 compile**。我这次 `be-full3` 报 29 个失败（`UnifiedBackendApiContractTest` 一堆 404），看着像大面积回归，实际是**上一轮编译残留的旧 class**：我刚改了 `DirectMessageModule` 的构造器签名，旧 class 还指着不存在的方法。重新编译后同一条命令 121 例全绿。
+
+判据：**大面积无关模块失败 + 404，先怀疑没重新编译，别逐个查模块。**
