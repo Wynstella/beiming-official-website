@@ -3,6 +3,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { PageLayout } from '../../components/layout/PageLayout'
 import { LoadingState } from '../../components/feedback/LoadingState'
 import { ErrorState } from '../../components/feedback/ErrorState'
@@ -144,9 +145,14 @@ export function OpsNodesPage() {
                 key: 'ops',
                 header: '操作',
                 render: (row) => (
-                  <button onClick={() => openMetrics(row.nodeId)} className="btn-ink-ghost text-xs px-2 py-0.5">
-                    指标
-                  </button>
+                  <div className="flex gap-2">
+                    <button onClick={() => openMetrics(row.nodeId)} className="btn-ink-ghost text-xs px-2 py-0.5">
+                      指标
+                    </button>
+                    <Link to={`/ops/nodes/${row.nodeId}`} className="btn-ink-ghost text-xs px-2 py-0.5">
+                      详情
+                    </Link>
+                  </div>
                 ),
               },
             ]}

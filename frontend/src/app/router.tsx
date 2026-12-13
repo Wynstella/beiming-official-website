@@ -86,6 +86,10 @@ import { CommunityModerationPage } from '../pages/community/CommunityModerationP
 import { OpsOverviewPage } from '../pages/ops/OpsOverviewPage'
 import { OpsNodesPage } from '../pages/ops/OpsNodesPage'
 import { OpsAssetsPage } from '../pages/ops/OpsAssetsPage'
+import { OpsNodeDetailPage } from '../pages/ops/OpsNodeDetailPage'
+import { OpsTasksPage } from '../pages/ops/OpsTasksPage'
+import { OpsApprovalsPage } from '../pages/ops/OpsApprovalsPage'
+import { OpsAuditLogsPage } from '../pages/ops/OpsAuditLogsPage'
 
 /**
  * 跨路由记住「上一次路径」，据此算出本次换场方向。
@@ -298,6 +302,10 @@ export function AppRouter() {
       {shell(ROUTES.OPS, <ProtectedRoute requiredRole="HELPER"><OpsOverviewPage /></ProtectedRoute>, direction)}
       {shell(ROUTES.OPS_NODES, <ProtectedRoute requiredRole="HELPER"><OpsNodesPage /></ProtectedRoute>, direction)}
       {shell(ROUTES.OPS_ASSETS, <ProtectedRoute requiredRole="HELPER"><OpsAssetsPage /></ProtectedRoute>, direction)}
+      {shell(ROUTES.OPS_NODE_DETAIL, <ProtectedRoute requiredRole="HELPER"><OpsNodeDetailPage /></ProtectedRoute>, direction)}
+      {shell(ROUTES.OPS_TASKS, <ProtectedRoute requiredRole="HELPER"><OpsTasksPage /></ProtectedRoute>, direction)}
+      {shell(ROUTES.OPS_APPROVALS, <ProtectedRoute requiredRole="HELPER"><OpsApprovalsPage /></ProtectedRoute>, direction)}
+      {shell(ROUTES.OPS_AUDIT_LOGS, <ProtectedRoute requiredRole="HELPER"><OpsAuditLogsPage /></ProtectedRoute>, direction)}
 
       {/* 兜底：任何没匹配上的地址都落在这里。
           以前没有这条，地址打错时 <Routes> 渲染 null —— 整页空白连顶栏都没有，
