@@ -13,7 +13,8 @@ import { useAuthStore } from '../store/authStore'
 import { get, setTokenGetter, setUnauthorizedHandler, abortPendingRequests } from '../api/client'
 import * as ep from '../api/endpoints'
 import { mapBackendUser, type BackendUserSummary } from '../api/modules/account'
-import { StationMenuProvider } from '../components/context-menu/StationMenu'
+import { StationMenuProvider } from '../components/context-menu/StationMenu'
+import { CommandPalette } from '../components/common/CommandPalette'
 
 setTokenGetter(() => useAuthStore.getState().token)
 
@@ -109,6 +110,8 @@ export function AppProviders({ children }: { children: ReactNode }) {
       <SessionBootstrap />
       <NavRequestAbort />
       {children}
+      {/* Cmd+K：全站一处，别在每个页面各挂一份 */}
+      <CommandPalette />
     </StationMenuProvider>
   )
 }
