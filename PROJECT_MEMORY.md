@@ -3269,3 +3269,11 @@ D6 高风险操作与审批、D7 六个扩展模块控制台、D8 站内私信�
 - 新增测试 12 例（4 个页面 × 3），`src/pages/ops` 合计 7 文件 24 例全绿；`tsc -b` 与 `npm run build` 通过。
 
 下一阶段（D5 剩余只读块）：节点文件浏览（`GET /nodes/{id}/files`）、日志检索（`POST /nodes/{id}/logs/query`）、`/ops/summary` 跨模块汇总、网关 routes/upstreams 只读页。
+
+## 2026-12-13 · D5 运维只读工作台（续：汇总与网关）
+
+- `/ops/summary` 运维汇总：节点/资产/任务/待审批四个计数、存储与认证模式、管理/节点适配器、执行器是否接入（未接入时红字写明「启停类操作只登记，不会真执行」）、最近心跳与审计、`productionGaps` 缺口清单。
+- `/ops/gateway` 网关只读页：路由表（routeId / serviceKey / pathPrefix / 上游地址 / 启用状态）与上游健康（status / lastHttpStatus / 耗时 / 最近检查），两个 tab 懒加载；健康刷新是 POST，页面不提供。
+- 测试：`src/pages/ops` 9 文件 28 例全绿；`tsc -b`、`npm run build` 通过。
+- **已知部署限制**：本地容器里 `GET /api/v1/gateway/admin/routes|upstreams` 返回 `502 / 46000 auth verification unavailable`（api-gateway 的委派式鉴权在无独立 auth 上游时不可用），页面对此显示错误态，不伪造数据。要修这条得先决定 api-gateway 在容器部署里的鉴权形态，属独立一件事。
+- 未做：节点文件浏览（`GET /nodes/{id}/files`，需 FILE_MANAGE，要 rootAlias + path 两个输入）、日志检索（`POST /nodes/{id}/logs/query`，会写审计、库里只有模拟日志，做了也是假数据）。

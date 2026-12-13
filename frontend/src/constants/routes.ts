@@ -89,6 +89,8 @@ export const ROUTES = {
   OPS_TASKS: '/ops/tasks',
   OPS_APPROVALS: '/ops/approvals',
   OPS_AUDIT_LOGS: '/ops/audit-logs',
+  OPS_SUMMARY: '/ops/summary',
+  OPS_GATEWAY: '/ops/gateway',
 } as const
 
 /** 需要登录才能访问的路由前缀 */

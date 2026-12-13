@@ -90,6 +90,8 @@ import { OpsNodeDetailPage } from '../pages/ops/OpsNodeDetailPage'
 import { OpsTasksPage } from '../pages/ops/OpsTasksPage'
 import { OpsApprovalsPage } from '../pages/ops/OpsApprovalsPage'
 import { OpsAuditLogsPage } from '../pages/ops/OpsAuditLogsPage'
+import { OpsSummaryPage } from '../pages/ops/OpsSummaryPage'
+import { OpsGatewayPage } from '../pages/ops/OpsGatewayPage'
 
 /**
  * 跨路由记住「上一次路径」，据此算出本次换场方向。
@@ -306,6 +308,8 @@ export function AppRouter() {
       {shell(ROUTES.OPS_TASKS, <ProtectedRoute requiredRole="HELPER"><OpsTasksPage /></ProtectedRoute>, direction)}
       {shell(ROUTES.OPS_APPROVALS, <ProtectedRoute requiredRole="HELPER"><OpsApprovalsPage /></ProtectedRoute>, direction)}
       {shell(ROUTES.OPS_AUDIT_LOGS, <ProtectedRoute requiredRole="HELPER"><OpsAuditLogsPage /></ProtectedRoute>, direction)}
+      {shell(ROUTES.OPS_SUMMARY, <ProtectedRoute requiredRole="HELPER"><OpsSummaryPage /></ProtectedRoute>, direction)}
+      {shell(ROUTES.OPS_GATEWAY, <ProtectedRoute requiredRole="HELPER"><OpsGatewayPage /></ProtectedRoute>, direction)}
 
       {/* 兜底：任何没匹配上的地址都落在这里。
           以前没有这条，地址打错时 <Routes> 渲染 null —— 整页空白连顶栏都没有，

@@ -7,8 +7,8 @@ import { get, patch, post } from '../client'
 
 // ── api-gateway ──
 export const getGatewayHealth = () => get<unknown>('/api/v1/gateway/health')
-export const getGatewayRoutes = () => get<unknown>('/api/v1/gateway/admin/routes')
-export const getGatewayUpstreams = () => get<unknown>('/api/v1/gateway/admin/upstreams')
+export const getGatewayRoutes = () => get<PageResult<GatewayRouteView>>('/api/v1/gateway/admin/routes')
+export const getGatewayUpstreams = () => get<PageResult<GatewayUpstreamView>>('/api/v1/gateway/admin/upstreams')
 
 // ── ops-control：概览与资产 ──
 export const getOpsOverview = () => get<OpsOverview>('/api/v1/ops-control/overview')
@@ -226,6 +226,34 @@ export interface OpsAuditLog {
   result: string
   failureReason: string | null
   createdAt: string
+}
+
+export interface GatewayRouteView {
+  routeId: string
+  serviceKey: string
+  serviceName: string
+  pathPrefix: string
+  upstreamBaseUrl: string
+  upstreamPort: number
+  healthCheckPath: string
+  timeoutMs: number
+  enabled: boolean
+  methods: string[]
+  authDelegated: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface GatewayUpstreamView {
+  serviceKey: string
+  routeId: string
+  pathPrefix: string
+  status: string
+  lastHttpStatus: number | null
+  lastErrorCode: number | null
+  lastErrorMessage: string | null
+  lastCheckedAt: string | null
+  durationMs: number | null
 }
 
 export interface OpsSummary {
