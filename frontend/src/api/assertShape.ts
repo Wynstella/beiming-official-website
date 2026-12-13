@@ -50,20 +50,21 @@ const reported = new Set<string>()
  * if (bad) console.warn(...)  // 字段名读错了，别让它静默变成 '—'
  * ```
  */
-export function assertShape<T extends Record<string, unknown>>(
-  value: T | T[] | null | undefined,
+export function assertShape(
+  value: unknown,
   keys: readonly string[],
   where: string,
 ): ShapeViolation | null {
   if (value == null) return null
-  const rows: T[] = Array.isArray(value) ? value : [value]
+  const rows: unknown[] = Array.isArray(value) ? value : [value]
   if (rows.length === 0) return null
 
   // 只看第一行：同批数据字段一致，逐行报会把 console 刷爆
   const first = rows[0]
   if (typeof first !== 'object' || first === null) return null
 
-  const missing = keys.filter((k) => first[k as keyof T] === undefined)
+  const record = first as Record<string, unknown>
+  const missing = keys.filter((k) => record[k] === undefined)
   if (missing.length === 0) return null
 
   const violation: ShapeViolation = { where, missing }

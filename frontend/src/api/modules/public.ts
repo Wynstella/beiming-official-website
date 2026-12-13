@@ -6,7 +6,7 @@
 import { get, post } from '../client'
 import * as ep from '../endpoints'
 import type { PageResult } from '../../types/api'
-import type { ContentSummary, ServerStatusSummary, ServerStatusOverview, ResourceSummary, GuideSummary, MaterialSummary, ActivitySummary, CalendarEventSummary, ChangelogSummary, LineSummary, MemberSummary } from '../../types/domain'
+import type { ContentSummary, ServerStatusSummary, ServerStatusOverview, ResourceSummary, GuideSummary, MaterialSummary, ActivitySummary, CalendarEventSummary, ChangelogSummary, LineSummary, MemberSummary, MaterialDetail } from '../../types/domain'
 import type { ActivityDetailView, ContentDetailView, GuideDetailView, ResourceDetailView, ResourceVersionView } from '../../types/view-models'
 
 import { assertShape } from '../assertShape'
@@ -272,10 +272,29 @@ function mapPage<T, U>(page: PageResult<T>, mapper: (item: T) => U): PageResult<
 /** 后端素材项：封面在 `coverAsset.publicAssetUrl`，作者在 `author.displayName`。 */
 type BackendMaterial = Partial<MaterialSummary> & {
   coverAsset?: { publicAssetUrl?: unknown } | null
-  category?: BackendCategory
+  category?: BackendCategory | string | null
   author?: { displayName?: unknown } | null
-  license?: { licenseType?: unknown } | null
+  license?: {
+    licenseType?: unknown
+    creditText?: unknown
+    sourceUrl?: unknown
+    allowDerivativeUse?: unknown
+    allowHomepageFeature?: unknown
+    authorConfirmed?: unknown
+  } | null
   status?: unknown
+  description?: unknown
+  visibleUntil?: unknown
+  assets?: Array<{
+    assetId?: unknown
+    displayName?: unknown
+    mimeType?: unknown
+    fileSizeBytes?: unknown
+    width?: unknown
+    height?: unknown
+    durationSeconds?: unknown
+    publicAssetUrl?: unknown
+  }> | null
 }
 
 function mapMaterial(material: BackendMaterial): MaterialSummary {
@@ -527,7 +546,56 @@ export const getFeaturedMaterials = async () => {
 }
 export const getMaterials = async (params?: Record<string, string | number | boolean | undefined>) =>
   mapPage(await get<PageResult<BackendMaterial>>(ep.material.list(), { params }), mapMaterial)
-export const getMaterialDetail = (materialId: string) => get<unknown>(ep.material.detail(materialId))
+/**
+ * 素材详情。
+ *
+ * <p>2026-12-14 补：此前 `getMaterialDetail` 只 `get<unknown>` 原样透传，没有任何字段归一，
+ * 页面要用就得自己猜后端字段名 —— 这正是「字段名读错 → 渲染成空白」的高发区。
+ * 这里按 `mapMaterial` 同一口径归一，再补详情独有的 description / assets / license。
+ */
+/** 分类可能是对象也可能是字符串（不同接口口径），只取 slug。 */
+function materialCategorySlug(category: BackendMaterial['category']): string | undefined {
+  if (!category || typeof category !== 'object') return undefined
+  const slug = (category as { slug?: unknown }).slug
+  return typeof slug === 'string' ? slug : undefined
+}
+export const getMaterialDetail = async (materialId: string): Promise<MaterialDetail> => {
+  const raw = await get<BackendMaterial>(ep.material.detail(materialId))
+  assertShape(raw, ['materialId', 'title', 'status'], 'materials/detail')
+  const base = mapMaterial(raw)
+  const assets = Array.isArray(raw.assets) ? raw.assets : []
+  return {
+    ...base,
+    description: typeof raw.description === 'string' ? raw.description : undefined,
+    assets: assets.map((asset) => ({
+      assetId: String(asset?.assetId ?? ''),
+      displayName: String(asset?.displayName ?? ''),
+      mimeType: typeof asset?.mimeType === 'string' ? asset.mimeType : undefined,
+      fileSizeBytes: typeof asset?.fileSizeBytes === 'number' ? asset.fileSizeBytes : undefined,
+      width: typeof asset?.width === 'number' ? asset.width : undefined,
+      height: typeof asset?.height === 'number' ? asset.height : undefined,
+      durationSeconds:
+        typeof asset?.durationSeconds === 'number' ? asset.durationSeconds : undefined,
+      publicAssetUrl:
+        typeof asset?.publicAssetUrl === 'string' ? asset.publicAssetUrl : undefined,
+    })),
+    license: raw.license
+      ? {
+          licenseType:
+            typeof raw.license.licenseType === 'string' ? raw.license.licenseType : undefined,
+          creditText:
+            typeof raw.license.creditText === 'string' ? raw.license.creditText : undefined,
+          sourceUrl:
+            typeof raw.license.sourceUrl === 'string' ? raw.license.sourceUrl : undefined,
+          allowDerivativeUse: raw.license.allowDerivativeUse === true,
+          allowHomepageFeature: raw.license.allowHomepageFeature === true,
+          authorConfirmed: raw.license.authorConfirmed === true,
+        }
+      : undefined,
+    categorySlug: materialCategorySlug(raw.category),
+    visibleUntil: typeof raw.visibleUntil === 'string' ? raw.visibleUntil : undefined,
+  }
+}
 export const getMaterialCategories = async () => {
   const page = await get<{ items?: Array<{ categoryId?: unknown; name?: unknown }> }>(
     ep.material.categories(),

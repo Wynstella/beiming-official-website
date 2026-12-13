@@ -22,6 +22,7 @@ export const ROUTES = {
   /** 成员详情（2026-12-08）：名录卡片点进来，看某人的公开档案。 */
   MEMBER_DETAIL: '/members/:memberId',
   MATERIALS: '/materials',
+  MATERIAL_DETAIL: '/materials/:materialId',
   MAP: '/map',
   ACTIVITIES: '/activities',
   ACTIVITY_DETAIL: '/activities/:id',

@@ -188,6 +188,40 @@ export interface MaterialSummary {
   publishedAt?: string
 }
 
+/** 素材附件（详情页用）。`publicAssetUrl` 是后端给的直链，前端不要再拼路径。 */
+export interface MaterialAsset {
+  assetId: string
+  displayName: string
+  mimeType?: string
+  fileSizeBytes?: number
+  width?: number
+  height?: number
+  durationSeconds?: number
+  publicAssetUrl?: string
+}
+
+/**
+ * 素材详情。
+ *
+ * <p>后端 `GET /materials/{materialId}` 早就有了（`/{materialId}` 与 `/by-slug/{slug}` 都通），
+ * 之前以为「素材没有详情接口」，是因为只探了 `materials/assets` 得到 404 就下了结论 ——
+ * 没穷举路径。缺的其实是前端这一层。
+ */
+export interface MaterialDetail extends MaterialSummary {
+  description?: string
+  assets: MaterialAsset[]
+  license?: {
+    licenseType?: string
+    creditText?: string
+    sourceUrl?: string
+    allowDerivativeUse?: boolean
+    allowHomepageFeature?: boolean
+    authorConfirmed?: boolean
+  }
+  categorySlug?: string
+  visibleUntil?: string
+}
+
 /** 活动列表项，活动列表页和首页活动日历用 */
 export interface ActivitySummary {
   activityId: string

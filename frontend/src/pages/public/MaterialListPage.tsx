@@ -6,6 +6,7 @@
  * （返回 `{ items }`，没有 total），失败时静默降级，不影响主列表。
  */
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { PageLayout } from '../../components/layout/PageLayout'
 import { LoadingState } from '../../components/feedback/LoadingState'
@@ -141,7 +142,11 @@ export function MaterialListPage() {
           <h2 className="font-display text-lg text-ochre mb-3">精选</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {featuredShown.slice(0, 3).map((material) => (
-              <article key={material.materialId} className="panel-ink overflow-hidden">
+              <Link
+                key={material.materialId}
+                to={`/materials/${material.materialId}`}
+                className="panel-ink overflow-hidden block hover:border-indigo transition-colors"
+              >
                 <Cover material={material} className="w-full aspect-video" />
                 <div className="p-3">
                   <p className="text-sm text-text-primary truncate">{material.title}</p>
@@ -150,7 +155,7 @@ export function MaterialListPage() {
                     <MetaLine material={material} />
                   </div>
                 </div>
-              </article>
+              </Link>
             ))}
           </div>
         </section>
@@ -254,7 +259,11 @@ export function MaterialListPage() {
       {!loading && !error && data && data.items.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {data.items.map((material) => (
-            <article key={material.materialId} className="panel-ink overflow-hidden">
+            <Link
+              key={material.materialId}
+              to={`/materials/${material.materialId}`}
+              className="panel-ink overflow-hidden block hover:border-indigo transition-colors"
+            >
               <Cover material={material} className="w-full aspect-video" />
               <div className="p-3">
                 <div className="flex items-start justify-between gap-2">
@@ -269,7 +278,7 @@ export function MaterialListPage() {
                   <MetaLine material={material} />
                 </div>
               </div>
-            </article>
+            </Link>
           ))}
         </div>
       )}
