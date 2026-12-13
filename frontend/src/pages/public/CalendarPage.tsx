@@ -22,6 +22,7 @@ import {
   type AdminCalendarEvent,
 } from '../../api/modules/calendarAdmin'
 import { getCalendarMonth } from '../../api/modules/public'
+import { getMyWatchlist, unwatchEvent, watchEvent } from '../../api/modules/community'
 import { ROUTES } from '../../constants/routes'
 import { dayKey, formatMoment, monthKey, textOf } from '../../components/content/format'
 import { cn } from '../../utils/cn'
@@ -258,6 +259,61 @@ export function CalendarPage() {
       setDrawerError(describeError(err))
     } finally {
       setBusy(false)
+    }
+  }
+  /**
+   * 日程关注（2026-12-13）。接口 /calendar/me/watchlist 一直有，页面没接，
+   * 结果「关注」这个动作在站内根本不存在。这里只做本月的关注，跨月的等我关注页再接。
+   */
+  const [watchedIds, setWatchedIds] = useState<Set<string>>(() => new Set())
+  const [watchBusy, setWatchBusy] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!user) {
+      setWatchedIds(new Set())
+      return
+    }
+    let alive = true
+    getMyWatchlist()
+      .then((raw) => {
+        if (!alive) return
+        // 后端返回结构可能是 {items:[...]} 或直接数组，两种都认，别赌一种。
+        const list = Array.isArray(raw) ? raw : ((raw as { items?: unknown[] })?.items ?? [])
+        const ids = list
+          .map((item) => {
+            if (!item || typeof item !== 'object') return ''
+            const row = item as { eventId?: string; event?: { eventId?: string } }
+            return row.eventId ?? row.event?.eventId ?? ''
+          })
+          .filter(Boolean)
+        setWatchedIds(new Set(ids))
+      })
+      .catch(() => {
+        if (alive) setWatchedIds(new Set())
+      })
+    return () => {
+      alive = false
+    }
+  }, [user])
+
+  const toggleWatch = async (eventId: string) => {
+    if (watchBusy) return
+    const watching = watchedIds.has(eventId)
+    setWatchBusy(eventId)
+    try {
+      if (watching) await unwatchEvent(eventId)
+      else await watchEvent(eventId)
+      // 局部更新：只动这一个 id，不重绘整页 —— 跟收藏按钮同一个坑。
+      setWatchedIds((prev) => {
+        const next = new Set(prev)
+        if (watching) next.delete(eventId)
+        else next.add(eventId)
+        return next
+      })
+    } catch {
+      setNotice('关注没成功，稍后再试。')
+    } finally {
+      setWatchBusy(null)
     }
   }
   const { data, loading, error, run } = useRequest<CalendarMonth>()
@@ -555,6 +611,22 @@ export function CalendarPage() {
                           <div className="flex items-center gap-3">{content}</div>
                         )}
                       </div>
+                      {/* 关注：只有登录用户才有意义，未登录不摆一个点了 401 的按钮 */}
+                      {user && (
+                        <button
+                          type="button"
+                          disabled={watchBusy === event.eventId}
+                          aria-pressed={watchedIds.has(event.eventId)}
+                          className={`shrink-0 text-[11.5px] transition-colors disabled:opacity-50 ${
+                            watchedIds.has(event.eventId)
+                              ? 'text-ochre hover:text-ochre/70'
+                              : 'text-text-muted hover:text-indigo'
+                          }`}
+                          onClick={() => void toggleWatch(event.eventId)}
+                        >
+                          {watchedIds.has(event.eventId) ? '已关注' : '关注'}
+                        </button>
+                      )}
                       {canEdit && (
                         <button
                           type="button"
