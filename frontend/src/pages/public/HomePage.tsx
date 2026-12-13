@@ -62,7 +62,15 @@ function HeroSection() {
   useEffect(() => { run(() => pub.getServerOverview()) }, [run])
 
   const lines = data?.lines ?? []
-  const address = lines.find((l) => l.online)?.address ?? lines[0]?.address ?? ''
+  /**
+   * 首屏入口地址的选取顺序（2026-12-13，花蝉给了 5 条真线路之后改）：
+   *   1. 后台标了 `primary` 的那条 —— 运营说了算；
+   *   2. 当前在线的第一条；
+   *   3. 列表第一条（可能是上游判为「未找到对应MC服务器」的地址1，但此刻没得选）。
+   * 原来只取「在线优先 else 第一条」，5 条线里有离线时就可能把访客送到一条挂掉的线路。
+   */
+  const primaryLine = lines.find((l) => l.primary)
+  const address = (primaryLine ?? lines.find((l) => l.online) ?? lines[0])?.address ?? ''
   const online = data?.online ?? false
 
   /**
@@ -136,7 +144,11 @@ function HeroSection() {
                 <p className="text-[11px] text-text-muted mt-1">
                   {online
                     ? `在线 · ${data?.playerCount ?? 0}/${data?.maxPlayers ?? 0} 人 · ${data?.version ?? ''}`
-                    : '当前离线'}
+                    : data?.statusKnown
+                      ? '当前离线'
+                      // 采集端还没接入时我们只知道「有这条地址」，并不知道它现在能不能连。
+                      // 写「服务器可连接」就是替游戏服下结论——没数据就不下结论。
+                      : '地址已公布 · 实时状态待采集'}
                 </p>
               </div>
               <button
@@ -186,8 +198,17 @@ function StatusBlock() {
         {data && (
           <div className="flex items-center justify-center gap-12">
             <div className="text-center">
-              <div className={`w-5 h-5 mx-auto mb-2 rounded-full ${data.online ? 'bg-jade shadow-[0_0_12px_var(--color-jade-glow)]' : 'bg-cinnabar shadow-[0_0_12px_var(--color-danger-glow)]'}`} />
-              <span className="font-display text-2xl">{data.online ? '在线' : '离线'}</span>
+              {/* 未知态用赭黄而非朱红：没有快照只说明没采到数，不能判成「挂了」。 */}
+              <div className={`w-5 h-5 mx-auto mb-2 rounded-full ${
+                data.online
+                  ? 'bg-jade shadow-[0_0_12px_var(--color-jade-glow)]'
+                  : data.statusKnown
+                    ? 'bg-cinnabar shadow-[0_0_12px_var(--color-danger-glow)]'
+                    : 'bg-ochre shadow-[0_0_12px_rgba(184,115,51,0.8)]'
+              }`} />
+              <span className="font-display text-2xl">
+                {data.online ? '在线' : data.statusKnown ? '离线' : '暂无数据'}
+              </span>
             </div>
             {data.online && (
               <>

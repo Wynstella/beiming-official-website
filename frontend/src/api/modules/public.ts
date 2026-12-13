@@ -70,6 +70,9 @@ function mapLine(line: BackendLine): LineSummary {
     address: String(line.address ?? line.entryAddress ?? ''),
     latency: numberOrZero(line.latency ?? line.latencyMs),
     online: isOnlineStatus(line.online ?? line.status),
+    // 只在后端确实标了首屏入口时才带这个字段：false 也塞进去会让既有
+    // 深比较断言（public.test.ts 那三条）平白多一个键，也污染页面数据。
+    ...(line.primary === true ? { primary: true as const } : {}),
   }
 }
 
@@ -310,6 +313,7 @@ export const getCategories = () => get<unknown>(ep.content.categories())
 // ── 服务器状态 ──
 export const getServerOverview = async () => {
   const overview = await get<BackendServerOverview>(ep.serverStatus.overview())
+  const overallStatus = overview.overallStatus
   return {
     online: isOnlineStatus(overview.online ?? overview.overallStatus),
     playerCount: numberOrZero(overview.playerCount ?? overview.onlinePlayers),
@@ -317,6 +321,8 @@ export const getServerOverview = async () => {
     version: String(overview.version ?? ''),
     motd: String(overview.motd ?? ''),
     lines: (overview.lines ?? []).map(mapLine),
+    // UNKNOWN = 还没有任何快照，不知道服在不在线；不能当成「离线」展示给访客。
+    statusKnown: typeof overallStatus === 'string' && overallStatus !== 'UNKNOWN',
   } satisfies ServerStatusSummary
 }
 export const getServerInstances = () => get<unknown>(ep.serverStatus.instances())

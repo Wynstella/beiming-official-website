@@ -42,6 +42,14 @@ export interface ServerStatusSummary {
   version: string
   motd: string
   lines: LineSummary[]
+  /**
+   * 后端 `overallStatus` 是否是**已知结论**（不是 `UNKNOWN`）。
+   *
+   * 2026-12-13：线路刚录进库、采集器还没接时，后端返回 `overallStatus: "UNKNOWN"`。
+   * 这时首页若直接写「当前离线」，等于对访客断言「服挂了」——实际只是还没采到数据。
+   * 两种情况在页面上分开说：未知 → 「暂无实时数据」，已知离线 → 「当前离线」。
+   */
+  statusKnown?: boolean
 }
 
 /** 线路摘要，状态卡片内线路列表用 */
@@ -51,6 +59,8 @@ export interface LineSummary {
   address: string
   latency: number
   online: boolean
+  /** 后台标记的首屏入口线路；首页地址条优先取它，而不是「列表第一条」。 */
+  primary?: boolean
 }
 
 /** server-status 公开实例（GET /server-status/instances） */

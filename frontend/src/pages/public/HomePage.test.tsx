@@ -94,6 +94,37 @@ describe('HomePage 首页', () => {
     expect(screen.getByText(/在线 · 3\/20 人 · 1\.20\.1/)).toBeInTheDocument()
   })
 
+  // 2026-12-13：线路已录入、采集器未接时后端返回 UNKNOWN。不能对访客断言「当前离线」。
+  it('有地址但没有快照时首屏写「暂无实时数据」而不是「当前离线」', async () => {
+    pub.getServerOverview.mockImplementation(async () => ({
+      online: false,
+      playerCount: 0,
+      maxPlayers: 0,
+      version: '',
+      motd: '',
+      statusKnown: false,
+      lines: [{ address: 'v4.mc-4.beiming.games', online: false }],
+    }))
+    renderPage()
+    await waitFor(() => expect(screen.getByText('v4.mc-4.beiming.games')).toBeInTheDocument())
+    expect(screen.getByText('地址已公布 · 实时状态待采集')).toBeInTheDocument()
+    expect(screen.queryByText('当前离线')).not.toBeInTheDocument()
+  })
+
+  it('有快照且离线时才写「当前离线」', async () => {
+    pub.getServerOverview.mockImplementation(async () => ({
+      online: false,
+      playerCount: 0,
+      maxPlayers: 20,
+      version: '',
+      motd: '',
+      statusKnown: true,
+      lines: [{ address: 'v4.mc-4.beiming.games', online: false }],
+    }))
+    renderPage()
+    await waitFor(() => expect(screen.getByText('当前离线')).toBeInTheDocument())
+  })
+
   it('各内容区块为空时显示对应空态', async () => {
     renderPage()
     await waitFor(() => expect(screen.getByText('暂无公告')).toBeInTheDocument())

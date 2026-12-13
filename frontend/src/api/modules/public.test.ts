@@ -52,16 +52,45 @@ describe('public api adapters', () => {
       }),
     }))
 
+    // statusKnown: 后端给了非 UNKNOWN 的 overallStatus，就是「已知结论」。
     await expect(getServerOverview()).resolves.toEqual({
       online: true,
       playerCount: 12,
       maxPlayers: 80,
       version: '1.21.1',
       motd: 'Beiming',
+      statusKnown: true,
       lines: [
         { lineId: 'line-1', name: '主线路', address: 'play.example.test', latency: 42, online: true },
       ],
     })
+  })
+
+  // 2026-12-13：overallStatus=UNKNOWN 表示还没有任何快照，不能当成「离线」。
+  it('把 UNKNOWN 的总体状态标成 statusKnown=false，并透出 primary 线路', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      json: async () => ({
+        code: 0,
+        message: 'success',
+        data: {
+          overallStatus: 'UNKNOWN',
+          onlinePlayers: 0,
+          maxPlayers: 0,
+          version: null,
+          motd: null,
+          lines: [
+            { lineId: 'line-1', name: '地址一', entryAddress: 'v4.mc-1.beiming.games', status: 'UNKNOWN' },
+            { lineId: 'line-2', name: '地址二', entryAddress: 'v4.mc-2.beiming.games', status: 'UNKNOWN', primary: true },
+          ],
+        },
+      }),
+    }))
+
+    const overview = await getServerOverview()
+    expect(overview.online).toBe(false)
+    expect(overview.statusKnown).toBe(false)
+    expect(overview.lines[0]).not.toHaveProperty('primary')
+    expect(overview.lines[1]).toMatchObject({ primary: true, address: 'v4.mc-2.beiming.games' })
   })
 
   it('maps backend server line field names from the page result', async () => {
