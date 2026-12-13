@@ -1745,17 +1745,26 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
      */
     private List<ExamQuestionRecord> selectQuestions(PaperTemplateRecord template, String shuffleSeed) {
         List<ExamQuestionRecord> selected = new ArrayList<>();
+        // 已抽到的题号：多条规则的 tag 池会重叠（例如「成员公约」是「成员公约+成员守则」的子集），
+        // 不去重的话同一道题会在卷面上出现两次，考生会看到重复题、卷面分还照算。
+        java.util.Set<String> taken = new java.util.HashSet<>();
         for (Map<String, Object> rule : template.questionRules) {
             String type = string(rule.get("type"));
             int count = intValue(rule.get("count"), 1, 100, 40001);
             @SuppressWarnings("unchecked")
             List<String> tags = rule.get("tags") instanceof List<?> list ? list.stream().map(Object::toString).toList() : List.of();
-            List<ExamQuestionRecord> matches = new ArrayList<>(matchingQuestions(template, type, tags).toList());
+            List<ExamQuestionRecord> matches = new ArrayList<>(matchingQuestions(template, type, tags)
+                    .filter(q -> !taken.contains(q.questionId))
+                    .toList());
+            // 洗牌种子要带上规则下标：同 type 的两条规则用同一个种子会洗出一模一样的顺序，
+            // 前一条取完剩下的顺序也相同，等于没随机。
             if (matches.size() > count) {
-                Collections.shuffle(matches, new java.util.Random((shuffleSeed + "|" + type).hashCode()));
+                Collections.shuffle(matches, new java.util.Random((shuffleSeed + "|" + type + "|" + selected.size()).hashCode()));
             }
             if (matches.size() < count) return List.of();
-            selected.addAll(matches.subList(0, count));
+            List<ExamQuestionRecord> picked = matches.subList(0, count);
+            for (ExamQuestionRecord q : picked) taken.add(q.questionId);
+            selected.addAll(picked);
         }
         return selected;
     }
@@ -1951,7 +1960,10 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
         boolean contentUnavailable = template.contentRuleVersion != null && "CONTENT:UNAVAILABLE".equals(testHeader(request, "X-Test-Dependency-Mode"));
         List<String> warnings = new ArrayList<>();
         List<Map<String, Object>> rules = new ArrayList<>();
-        List<ExamQuestionRecord> sample = new ArrayList<>();
+        // 预览必须和真卷走同一条抽题路径（selectQuestions 会按规则去重、洗牌）。
+        // 以前这里自己拼 sample，两条重叠 tag 规则会把同一道题塞进去两次 ——
+        // 预览显示 15 题但只有 11 个不重复题号，作者照着预览签的模板，真卷才是那个样子。
+        List<ExamQuestionRecord> sample = new ArrayList<>(selectQuestions(template, "preview"));
         int totalScore = 0;
         int objectiveScore = 0;
         int manualScore = 0;
@@ -1970,7 +1982,6 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
             totalScore += count * scoreEach;
             if ("SHORT_TEXT".equals(type)) manualScore += count * scoreEach;
             else objectiveScore += count * scoreEach;
-            sample.addAll(matches.stream().limit(count).toList());
             rules.add(mapOf("type", type, "count", count, "scoreEach", scoreEach, "tags", tags, "matchedQuestionCount", matches.size(), "enough", ruleEnough));
         }
         if (contentUnavailable) warnings.add("CONTENT_RULE_UNAVAILABLE");

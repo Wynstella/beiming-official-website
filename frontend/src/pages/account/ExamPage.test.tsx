@@ -61,7 +61,7 @@ const paper = {
 const getCurrentExamSession = vi.fn(async () => null as unknown)
 const getExamPaper = vi.fn(async (_sessionId: string) => paper)
 const saveExamAnswers = vi.fn(async (_sessionId: string, _body: unknown) => ({}))
-const submitExam = vi.fn(async (_sessionId: string) => ({}))
+const submitExam = vi.fn(async (_sessionId: string, _body?: unknown) => ({}))
 const createExamSession = vi.fn(async (_body: unknown) => currentSession)
 const getCurrentWhitelistApplication = vi.fn(async (): Promise<Record<string, unknown> | null> => ({ applicationId: 'app-1' }))
 /**
@@ -93,7 +93,7 @@ vi.mock('../../api/modules/account', () => ({
   getCurrentExamSession: () => getCurrentExamSession(),
   getExamPaper: (sessionId: string) => getExamPaper(sessionId),
   saveExamAnswers: (sessionId: string, body: unknown) => saveExamAnswers(sessionId, body),
-  submitExam: (sessionId: string) => submitExam(sessionId),
+  submitExam: (sessionId: string, body?: unknown) => submitExam(sessionId, body),
   createExamSession: (body: unknown) => createExamSession(body),
   getCurrentWhitelistApplication: () => getCurrentWhitelistApplication(),
   getOnboardingProgress: () => getOnboardingProgress(),
@@ -270,7 +270,12 @@ describe('ExamPage 双视图', () => {
     expect(screen.getByText(/已答 1 \/ 2 题/)).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '提交试卷' }))
-    await waitFor(() => expect(submitExam).toHaveBeenCalledWith('s-live'))
+    await waitFor(() => expect(submitExam).toHaveBeenCalled())
+    // 关键：交卷必须把答案一起递上去。只给 sessionId 会被后端当成空答案，
+    // 回 400/40001「填写内容不符合要求」——就是「点提交没反应」的那次事故。
+    const [, body] = submitExam.mock.calls[0]
+    expect(body).toMatchObject({ answers: expect.any(Array) })
+    expect((body as { answers: unknown[] }).answers.length).toBeGreaterThan(0)
     expect(confirmSpy).toHaveBeenCalled()
     confirmSpy.mockRestore()
   })

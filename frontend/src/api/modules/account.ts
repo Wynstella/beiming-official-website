@@ -322,7 +322,16 @@ export const createExamSession = (body: { applicationId?: string; stage?: 'GENER
   post<unknown>(ep.exam.meSessions(), body)
 export const getExamPaper = (sessionId: string) => get<unknown>(ep.exam.meSessionPaper(sessionId))
 export const saveExamAnswers = (sessionId: string, body: unknown) => put<unknown>(ep.exam.meSessionAnswers(sessionId), body)
-export const submitExam = (sessionId: string) => post<unknown>(ep.exam.meSessionSubmit(sessionId))
+/**
+ * 交卷（2026-12-14 修）。
+ *
+ * 后端 `submit` 走 `answerList(body)` → 必须带 `answers` 数组，否则
+ * `objectList` 直接抛 `400 / 40001`（前端文案「填写内容不符合要求」），
+ * 表现就是「点提交没反应，顶上冒一行红字」。
+ * 这里必须把答案一起递过去，不能只剩 sessionId。
+ */
+export const submitExam = (sessionId: string, body: unknown) =>
+  post<unknown>(ep.exam.meSessionSubmit(sessionId), body)
 export const supplementExam = (sessionId: string, body: unknown) => patch<unknown>(ep.exam.meSessionSupplement(sessionId), body)
 export const getExamResult = (sessionId: string) => get<unknown>(ep.exam.meSessionResult(sessionId))
 

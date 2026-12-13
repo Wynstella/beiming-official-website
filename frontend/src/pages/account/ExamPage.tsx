@@ -583,7 +583,11 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
     setExamError('')
     setExamNotice('')
     try {
-      await submitExam(currentSession.sessionId)
+      // 答案要跟交卷一起递：后端按 body.answers 判分，只给 sessionId 会被当空答案拒掉。
+      await submitExam(currentSession.sessionId, {
+        answers: answerPayload(),
+        idempotencyKey: newIdempotencyKey(),
+      })
       setPaper(null)
       setCurrentSession(null)
       setExamNotice('试卷已提交。判分完成后，结果会出现在下面的考核记录里。')
@@ -1008,7 +1012,7 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
                 type="button"
                 onClick={() => void saveDraft()}
                 disabled={examBusy || submittingPaper}
-                className="rounded-full bg-ink-700 px-4 py-1.5 text-xs text-text-secondary transition-colors hover:text-text-primary disabled:opacity-50"
+                className="rounded-full border border-ink/30 bg-rice-50 px-4 py-1.5 text-xs text-ink-800 transition-colors hover:bg-rice-100 disabled:opacity-50"
               >
                 保存草稿
               </button>
@@ -1016,7 +1020,7 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
                 type="button"
                 onClick={() => void submitPaper()}
                 disabled={examBusy || submittingPaper}
-                className="rounded-full bg-ochre/12 px-4 py-1.5 text-xs font-medium text-ochre transition-colors hover:bg-ochre/20 disabled:opacity-50"
+                className="rounded-full bg-ochre px-5 py-2 text-xs font-semibold text-rice-50 shadow-sm transition-colors hover:bg-ochre-ink hover:text-rice-50 disabled:opacity-60"
               >
                 {submittingPaper ? '提交中…' : '提交试卷'}
               </button>
