@@ -557,21 +557,38 @@ export interface MapRegion {
   status?: string
 }
 
-const mapPageList = async <T,>(url: string, params?: Record<string, string | number | boolean | undefined>) => {
-  const raw = await get<PageResult<T>>(url, { params })
-  return raw?.items ?? []
+/**
+ * online-map 系列的分页有一道硬上限：pageSize > 100 直接 400 `invalid pagination`
+ * （2026-12-14 实测 100 OK、150 就挂）。所以这里不传大 pageSize，改成「每页 100、自己翻到底」。
+ * 踩过的坑：传 200 时接口报错，调用方若用 allSettled 静默降级，页面会显示成「0 个地标」——
+ * 把报错伪装成没数据，比直接报错更难查。
+ */
+const MAP_PAGE_SIZE = 100
+const MAP_MAX_PAGES = 20
+
+const mapPageAll = async <T,>(url: string, pageSize = MAP_PAGE_SIZE): Promise<T[]> => {
+  const all: T[] = []
+  for (let page = 1; page <= MAP_MAX_PAGES; page += 1) {
+    const raw = await get<PageResult<T>>(url, { params: { page, pageSize } })
+    const items = raw?.items ?? []
+    all.push(...items)
+    const total = raw?.total
+    if (items.length < pageSize) break
+    if (typeof total === 'number' && all.length >= total) break
+  }
+  return all
 }
 
 export const getMapProviders = (params?: { pageSize?: number }) =>
-  mapPageList<MapProvider>(ep.onlineMap.providers(), { page: 1, pageSize: params?.pageSize ?? 50 })
+  mapPageAll<MapProvider>(ep.onlineMap.providers(), params?.pageSize)
 export const getMapWorlds = (params?: { pageSize?: number }) =>
-  mapPageList<MapWorld>(ep.onlineMap.worlds(), { page: 1, pageSize: params?.pageSize ?? 100 })
+  mapPageAll<MapWorld>(ep.onlineMap.worlds(), params?.pageSize)
 export const getMapLayers = (params?: { pageSize?: number }) =>
-  mapPageList<MapLayer>(ep.onlineMap.layers(), { page: 1, pageSize: params?.pageSize ?? 100 })
+  mapPageAll<MapLayer>(ep.onlineMap.layers(), params?.pageSize)
 export const getMapMarkers = (params?: { pageSize?: number }) =>
-  mapPageList<MapMarker>(ep.onlineMap.markers(), { page: 1, pageSize: params?.pageSize ?? 200 })
+  mapPageAll<MapMarker>(ep.onlineMap.markers(), params?.pageSize)
 export const getMapRegions = (params?: { pageSize?: number }) =>
-  mapPageList<MapRegion>(ep.onlineMap.regions(), { page: 1, pageSize: params?.pageSize ?? 100 })
+  mapPageAll<MapRegion>(ep.onlineMap.regions(), params?.pageSize)
 export const getOnlineMapEmbed = () => get<unknown>(ep.onlineMap.embed())
 
 // ── 成员 ──

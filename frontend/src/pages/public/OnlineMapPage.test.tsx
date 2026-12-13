@@ -93,4 +93,17 @@ describe('在线地图', () => {
     expect(await screen.findByText('还没有可看的世界')).toBeTruthy()
     expect(screen.queryByRole('img', { name: '世界俯视图' })).toBeNull()
   })
+
+  it('某一路接口挂了要明说是哪一路，不能装成「这里本来就没有」', async () => {
+    getMapMarkers.mockImplementation((async () => {
+      throw new Error('400 invalid pagination')
+    }) as never)
+    renderPage()
+
+    await screen.findByRole('tab', { name: /Overworld/ })
+    // 提示条必须点名「地标」，而不是让用户以为这个服一个地标都没有
+    expect(await screen.findByRole('status')).toHaveTextContent(/地标没取到/)
+    // 区域仍然正常渲染（分片降级互不牵连）
+    expect(screen.getByText(/1 个区域/)).toBeTruthy()
+  })
 })

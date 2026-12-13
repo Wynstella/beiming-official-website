@@ -67,6 +67,8 @@ export function OnlineMapPage() {
   const [activeWorldId, setActiveWorldId] = useState('')
   const [hiddenLayers, setHiddenLayers] = useState<Set<string>>(() => new Set())
   const [hovered, setHovered] = useState<string>('')
+  /** 哪几路没取到。部分成功时必须显式告诉用户，别把报错装成「0 个地标」。 */
+  const [failedSources, setFailedSources] = useState<string[]>([])
 
   useEffect(() => {
     let alive = true
@@ -98,6 +100,11 @@ export function OnlineMapPage() {
         setHiddenLayers(hidden)
         setActiveWorldId((prev) => (prev && worldList.some((x) => x.worldId === prev) ? prev : worldList[0]?.worldId ?? ''))
         // 五条全挂才报错；部分成功照常渲染
+        // 部分失败要说出来。静默降级会让「接口 400」看起来像「这里本来就没东西」。
+        const labels: Array<[PromiseSettledResult<unknown[]>, string]> = [
+          [p, '服务商'], [w, '世界'], [l, '图层'], [m, '地标'], [r, '区域'],
+        ]
+        setFailedSources(labels.filter(([res]) => res.status === 'rejected').map(([, name]) => name))
         const allFailed = [p, w, l, m, r].every((res) => res.status === 'rejected')
         if (allFailed) setError('地图数据暂时取不到，稍后再来看。')
       })
@@ -173,6 +180,15 @@ export function OnlineMapPage() {
           真实地形请点下面的服务商地址。
         </p>
       </header>
+
+      {failedSources.length > 0 && (
+        <p
+          role="status"
+          className="mb-4 rounded-md border border-amber-300/60 bg-amber-50/70 px-3 py-2 text-[12.5px] text-amber-800"
+        >
+          {failedSources.join('、')}没取到，下面这部分可能是空的，不代表真的没有。稍后刷新再试。
+        </p>
+      )}
 
       {worlds.length === 0 ? (
         <EmptyState title="还没有可看的世界" text="管理员把世界和地标登记上来之后，这里就会有内容。" />
