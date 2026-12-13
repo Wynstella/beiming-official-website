@@ -98,6 +98,10 @@ class DirectMessageDatabaseFlowIntegrationTest {
         assertThat(peerList.at("/data/items").size()).isEqualTo(1);
         assertThat(peerList.at("/data/items/0/unreadCount").asInt()).isEqualTo(1);
         assertThat(peerList.at("/data/items/0/lastMessage/body").asText()).isEqualTo("你好，私信链路验证");
+        // 2026-12-14：会话要把对方名字直接下发。公开成员名录禁止暴露 userId，
+        // 前端翻不出 `usr_` 是谁，只能靠这里给，否则页面甩一串 usr_xxx。
+        assertThat(peerList.at("/data/items/0/peerUserId").asText()).isEqualTo(peerId);
+        assertThat(peerList.at("/data/items/0/peerDisplayName").asText()).isNotBlank();
 
         JsonNode unreadBefore = call(HttpMethod.GET, "/api/v1/messages/unread-count", peerToken, null);
         assertThat(unreadBefore.at("/data/count").asInt()).isEqualTo(1);

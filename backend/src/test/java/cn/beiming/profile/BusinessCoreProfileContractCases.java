@@ -96,7 +96,11 @@ abstract class BusinessCoreProfileContractCases {
                 .andExpect(header().string("X-Request-Id", "req-profile-ok"))
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.message").value("success"))
-                .andExpect(jsonPath("$.data.items").isArray());
+                .andExpect(jsonPath("$.data.items").isArray())
+                // 2026-12-14：每条公开成员都必须带 userId（usr_ 主键），
+                // 否则私信、关注这类拿 userId 说话的地方对不上名字，只能显示 usr_ 长串。
+                .andExpect(jsonPath("$.data.items[*].userId").exists())
+                .andExpect(jsonPath("$.data.items[*].memberId").exists());
 
         // 公开组清单（成员名录的筛选标签）：只读、不要登录，也不得带管理端字段（archived/时间戳）。
         mvc.perform(get("/api/v1/profile/groups")

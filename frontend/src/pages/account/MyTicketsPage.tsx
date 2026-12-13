@@ -26,6 +26,7 @@ import { TimeDisplay } from '../../components/data-display/TimeDisplay'
 import { Seal } from '../../components/common/Seal'
 import { InkStroke } from '../../components/common/InkStroke'
 import { closeMyTicket, createMyTicket, getMyTicket, getMyTickets, replyMyTicket } from '../../api/modules/community'
+import { get } from '../../api/client'
 import { describeApiError } from '../../api/errorMessages'
 import type { PageResult } from '../../types/api'
 
@@ -66,7 +67,11 @@ interface TicketMessage {
   messageId: string
   messageType?: string
   body?: string
-  author?: { displayName?: string; userId?: string } | string
+  /**
+   * 后端 `author(actor, false)` 给的键是 `userId` + `displayNameSnapshot`（不是 displayName）。
+   * 两个都留着当兜底：displayName 是给历史数据用的，别删。
+   */
+  author?: { userId?: string; displayNameSnapshot?: string; displayName?: string } | string
   createdAt?: string
 }
 
@@ -87,12 +92,14 @@ interface Ticket {
  * 作者名。后端 ticketView 给的是 `author(actor, false)`，displayName 可能为空，
  * 此时只剩一长串 `usr_xxx`。直接甩出来在页面上很难看，所以退化成短标识。
  */
-function authorName(author: TicketMessage['author']) {
+function authorName(author: TicketMessage['author'], names: Record<string, string>) {
   if (!author) return '某人'
-  if (typeof author === 'string') return author
-  if (author.displayName) return author.displayName
-  if (author.userId) return `${author.userId.slice(0, 12)}…`
-  return '某人'
+  if (typeof author === 'string') return names[author] ?? author
+  // 快照名优先；快照为空或还是 usr_ 长串时，用名录里的真名兜底
+  const snapshot = author.displayNameSnapshot || author.displayName
+  if (snapshot && !snapshot.startsWith('usr_')) return snapshot
+  if (author.userId) return names[author.userId] ?? snapshot ?? `${author.userId.slice(0, 12)}…`
+  return snapshot ?? '某人'
 }
 
 export function MyTicketsPage() {
@@ -104,6 +111,8 @@ export function MyTicketsPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
+  /** 成员名录 id → 名字。工单作者只给 `author.userId`（usr_），不查名字就只能显示长串。 */
+  const [names, setNames] = useState<Record<string, string>>({})
   const [expandedId, setExpandedId] = useState('')
   const [detail, setDetail] = useState<Ticket | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
@@ -142,6 +151,27 @@ export function MyTicketsPage() {
   }, [page, statusFilter])
 
   useEffect(() => load(), [load])
+
+  // 名字映射：一次拉名录，两个 id 都登记（会话/工单给 usr_，别处可能给 mem_）
+  useEffect(() => {
+    get<{ items: Array<{ memberId?: string; userId?: string; displayName?: string; username?: string }> }>(
+      '/api/v1/profile/members',
+      { params: { page: 1, pageSize: 100 } },
+    )
+      .then((page) => {
+        const map: Record<string, string> = {}
+        for (const row of page.items ?? []) {
+          const name = row.displayName ?? row.username
+          if (!name) continue
+          if (row.userId) map[row.userId] = name
+          if (row.memberId) map[row.memberId] = name
+        }
+        setNames(map)
+      })
+      .catch(() => {
+        // 拿不到名录不影响看工单，名字退化成短标识即可
+      })
+  }, [])
 
   const openDetail = (ticketId: string) => {
     if (expandedId === ticketId) {
@@ -384,7 +414,7 @@ export function MyTicketsPage() {
                             {(detail.messages ?? []).map((message) => (
                               <li key={message.messageId} className="text-[13px]">
                                 <div className="flex items-baseline gap-2">
-                                  <span className="font-medium text-text-primary">{authorName(message.author)}</span>
+                                  <span className="font-medium text-text-primary">{authorName(message.author, names)}</span>
                                   {message.createdAt && (
                                     <span className="text-[11px] text-text-faint"><TimeDisplay iso={message.createdAt} /></span>
                                   )}

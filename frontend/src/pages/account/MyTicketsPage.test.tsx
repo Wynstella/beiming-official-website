@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { MyTicketsPage } from './MyTicketsPage'
 
@@ -23,6 +23,13 @@ const getMyTicket = vi.fn(async (_id: string): Promise<AnyTicket> => waitStaffTi
 const createMyTicket = vi.fn(async (_body: unknown) => ({}))
 const replyMyTicket = vi.fn(async (_id: string, _body: unknown) => ({}))
 const closeMyTicket = vi.fn(async (_id: string, _body: unknown) => ({}))
+
+const profileGet = vi.fn(async (_url: string, _opts?: unknown) => ({
+  items: [{ memberId: 'mem-1', userId: 'usr_abc123456-ddd', displayName: '花蝉' }],
+}))
+vi.mock('../../api/client', () => ({
+  get: (url: string, opts?: unknown) => profileGet(url, opts),
+}))
 
 vi.mock('../../api/modules/community', () => ({
   getMyTickets: (p?: unknown) => getMyTickets(p),
@@ -109,5 +116,26 @@ describe('我的工单', () => {
     getMyTickets.mockImplementation(async () => ({ items: [], page: 1, pageSize: 10, total: 0 }))
     renderPage()
     expect(await screen.findByText('还没提过工单')).toBeTruthy()
+  })
+
+  it('作者名用成员名录翻成真名，不甩 usr_ 长串', async () => {
+    getMyTicket.mockImplementation(async (): Promise<AnyTicket> => ({
+      ticketId: 'ticket-1', type: 'BUG_REPORT', title: '客户端连不上', status: 'WAITING_STAFF',
+      createdAt: '2026-12-13T10:00:00Z',
+      messages: [
+        {
+          messageId: 'm1', messageType: 'USER_REPLY', body: '进服就掉了',
+          author: { userId: 'usr_abc123456-ddd', displayNameSnapshot: 'usr_abc123456-ddd' },
+          createdAt: '2026-12-13T10:00:00Z',
+        },
+      ],
+    }))
+
+    renderPage()
+    fireEvent.click(await screen.findByText('客户端连不上'))
+
+    // 名录是异步拉的，等它落定再断言
+    await waitFor(() => expect(screen.getByText('花蝉')).toBeTruthy())
+    expect(screen.queryByText(/usr_abc123456/)).toBeNull()
   })
 })

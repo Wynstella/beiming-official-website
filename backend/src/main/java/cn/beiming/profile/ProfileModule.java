@@ -561,6 +561,20 @@ class ProfileEvidenceConfig {
         return userId -> java.util.Optional.ofNullable(store.memberIdByUserId(userId));
     }
 
+    /**
+     * 按 userId 查显示名。私信、工单这类只拿到 {@code usr_xxx} 的地方用它翻人名，
+     * 免得前端去翻公开成员名录 —— 那份契约禁止下发 userId，永远对不上。
+     * 取档案快照名；没建档的账号回落到 profile 的账号视图名。
+     */
+    @Bean
+    cn.beiming.core.AccountDisplayNameLookup accountDisplayNameLookup(ProfileStore store) {
+        return userId -> {
+            if (userId == null) return java.util.Optional.empty();
+            String fromProfile = store.displayNameSnapshotByUserId(userId);
+            return java.util.Optional.ofNullable(fromProfile).filter(name -> !name.isBlank());
+        };
+    }
+
     @Bean
     ApplicationRunner profileHydrateFromStore(ProfileStore store) {
         return args -> store.hydrateFromStore();
@@ -2627,6 +2641,16 @@ class ProfileStore {
 
     String memberIdByUserId(String userId) {
         return memberIdByUserId.get(userId);
+    }
+
+    /**
+     * 按账号查档案显示名。没建档返回 null —— 调用方自己决定回落。
+     */
+    String displayNameSnapshotByUserId(String userId) {
+        String memberId = memberIdByUserId.get(userId);
+        if (memberId == null) return null;
+        MemberProfile profile = profilesById.get(memberId);
+        return profile == null ? null : profile.displayNameSnapshot;
     }
 
     boolean memberExistsByUserId(String userId) {

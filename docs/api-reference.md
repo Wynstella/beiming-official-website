@@ -386,7 +386,7 @@ PostgreSQL 是 `notification` 正式持久化验收依据。新增、更新、�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/v1/messages/conversations` | 我的会话列表，按最后消息时间倒序；含对方摘要、最后一条、未读数、我是否屏蔽了对方。 |
+| GET | `/api/v1/messages/conversations` | 我的会话列表，按最后消息时间倒序；含对方摘要、最后一条、未读数、我是否屏蔽了对方。对方摘要字段为 `peerUserId` 与 `peerDisplayName`（后者 2026-12-14 新增，后端按 `AccountDisplayNameLookup` 查档案显示名，查不到为 `null`）。公开成员名录**不下发 `userId`**（隐私契约），所以前端无法自行把 `usr_` 翻成人名，名字必须由本接口给。 |
 | POST | `/api/v1/messages/conversations` | `{targetUserId}`，找到或新建与某人的会话，返回 `{conversationId, created}`。同一对成员只有一个会话（幂等）。 |
 | GET | `/api/v1/messages/conversations/{id}/messages` | 消息分页（`page`/`pageSize`，默认 1/50，上限 100），按时间正序。 |
 | POST | `/api/v1/messages/conversations/{id}/messages` | `{body}`，1–2000 字。发送后更新会话 `last_message_at`。 |

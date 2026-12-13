@@ -16,6 +16,12 @@ export type DmMessage = {
 export type DmConversation = {
   conversationId: string
   peerUserId: string | null
+  /**
+   * 对方的显示名，后端已拼好（2026-12-14）。
+   * 别指望前端自己翻：公开成员名录按隐私契约不下发 `userId`，拿 `usr_` 是查不到人的。
+   * 可能为 null（对方还没建档），此时页面做短标识兜底。
+   */
+  peerDisplayName?: string | null
   lastMessage: DmMessage | null
   unreadCount: number
   blockedByMe: boolean

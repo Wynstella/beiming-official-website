@@ -19,6 +19,12 @@ import type { DmConversation, DmMessage } from '../../api/modules/messages'
 
 const POLL_MS = 5000
 
+/**
+ * 成员名录一行。**注意 id 有两套**：
+ * 私信会话给的是 `userId`（usr_ 主键），而公开成员列表历史上只给 `memberId`（mem_ 档案 id），
+ * 于是名字映射永远落空、页面只能显示 `usr_a763` 这种截断串。
+ * 2026-12-14 已在后端 `publicSummary` 补上 `userId`，这里优先用它。
+ */
 type MemberRow = { memberId?: string; userId?: string; displayName?: string; username?: string }
 
 export function MessagesPage() {
@@ -63,8 +69,10 @@ export function MessagesPage() {
       .then((page) => {
         const map: Record<string, string> = {}
         for (const row of page.items) {
-          const id = row.memberId ?? row.userId
-          if (id) map[id] = row.displayName ?? row.username ?? id.slice(0, 8)
+          const name = row.displayName ?? row.username
+          // 两个 id 都登记一次：会话里的 peerUserId 是 usr_，别的页面传过来的可能是 mem_
+          if (row.userId && name) map[row.userId] = name
+          if (row.memberId && name) map[row.memberId] = name
         }
         setNames(map)
       })
@@ -135,7 +143,8 @@ export function MessagesPage() {
   }
 
   const active = conversations.find((item) => item.conversationId === activeId)
-  const peerName = active?.peerUserId ? (names[active.peerUserId] ?? active.peerUserId.slice(0, 8)) : '成员'
+  const peerName = active?.peerDisplayName
+    || (active?.peerUserId ? (names[active.peerUserId] ?? active.peerUserId.slice(0, 8)) : '成员')
 
   return (
     <PageLayout variant="account">
@@ -155,7 +164,8 @@ export function MessagesPage() {
         <div className="grid gap-4 md:grid-cols-[260px_1fr]">
           <aside className="panel-ink p-2 max-h-[560px] overflow-y-auto">
             {conversations.map((item) => {
-              const name = item.peerUserId ? (names[item.peerUserId] ?? item.peerUserId.slice(0, 8)) : '成员'
+              const name = item.peerDisplayName
+                || (item.peerUserId ? (names[item.peerUserId] ?? item.peerUserId.slice(0, 8)) : '成员')
               return (
                 <button
                   key={item.conversationId}
