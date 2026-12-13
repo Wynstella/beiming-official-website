@@ -123,6 +123,42 @@ class AuthController {
         return response;
     }
 
+    @GetMapping("/mfa/status")
+    ResponseEntity<Map<String, Object>> mfaStatus(@RequestHeader(value = "Authorization", required = false) String authorization) {
+        CurrentSession session = store.requireSession(authorization);
+        return ok(store.mfaStatus(session.user));
+    }
+
+    @PostMapping("/mfa/setup")
+    ResponseEntity<Map<String, Object>> mfaSetup(@RequestHeader(value = "Authorization", required = false) String authorization) {
+        CurrentSession session = store.requireSession(authorization);
+        return ok(store.mfaSetup(session.user));
+    }
+
+    @PostMapping("/mfa/enable")
+    ResponseEntity<Map<String, Object>> mfaEnable(@RequestHeader(value = "Authorization", required = false) String authorization,
+                                                  @RequestBody(required = false) Map<String, Object> body) {
+        CurrentSession session = store.requireSession(authorization);
+        return ok(store.mfaEnable(session.user, requiredString(bodyOrEmpty(body), "code")));
+    }
+
+    @PostMapping("/mfa/disable")
+    ResponseEntity<Map<String, Object>> mfaDisable(@RequestHeader(value = "Authorization", required = false) String authorization,
+                                                   @RequestBody(required = false) Map<String, Object> body) {
+        CurrentSession session = store.requireSession(authorization);
+        Map<String, Object> payload = bodyOrEmpty(body);
+        return ok(store.mfaDisable(session.user, requiredString(payload, "password"), requiredString(payload, "code")));
+    }
+
+    @PostMapping("/login/mfa")
+    ResponseEntity<Map<String, Object>> loginMfa(HttpServletRequest request,
+                                                 @RequestBody(required = false) Map<String, Object> body) {
+        Map<String, Object> payload = bodyOrEmpty(body);
+        Map<String, Object> result = store.loginMfa(request, requiredString(payload, "mfaTicket"), requiredString(payload, "code"));
+        evidenceRecorder.recordLoginSuccess(request, String.valueOf(result.getOrDefault("user", "mfa")), result, 200);
+        return ok(result);
+    }
+
     @PostMapping("/logout")
     ResponseEntity<Map<String, Object>> logout(HttpServletRequest request,
                                                @RequestHeader(value = "Authorization", required = false) String authorization) {
@@ -706,6 +742,13 @@ interface AuthPersistence {
      */
     List<LoadedInvitation> loadInvitations();
 
+    /** 启动时读回两步验证密钥；不读回则重启后已绑 MFA 的用户可以只用密码登录。 */
+    List<MfaRecord> loadMfa();
+
+    void saveMfa(MfaRecord record);
+
+    void deleteMfa(String userId);
+
     /**
      * 查询某用户注册时用的邀请码类型（B 方案：ADMIN 码注册 = 白名单免审核）。
      *
@@ -885,6 +928,19 @@ class NoopAuthPostgresPersistence implements AuthPersistence {
     @Override
     public void persistReplayRequest(HttpServletRequest request, String actorUserId, int responseCode) {
     }
+
+    @Override
+    public List<MfaRecord> loadMfa() {
+        return List.of();
+    }
+
+    @Override
+    public void saveMfa(MfaRecord record) {
+    }
+
+    @Override
+    public void deleteMfa(String userId) {
+    }
 }
 
 class AuthPostgresPersistence implements AuthPersistence {
@@ -914,6 +970,52 @@ class AuthPostgresPersistence implements AuthPersistence {
 
 
     @Override
+    public List<MfaRecord> loadMfa() {
+        List<MfaRecord> rows = new ArrayList<>();
+        jdbc.query("SELECT user_id, secret, enabled, recovery_codes, created_at::text AS created_at, confirmed_at::text AS confirmed_at FROM auth_mfa",
+                (org.springframework.jdbc.core.RowCallbackHandler) result -> rows.add(new MfaRecord(
+                        result.getString("user_id"),
+                        result.getString("secret"),
+                        result.getBoolean("enabled"),
+                        readRecoveryCodes(result.getString("recovery_codes")),
+                        result.getString("created_at"),
+                        result.getString("confirmed_at"))));
+        return rows;
+    }
+
+    @Override
+    public void saveMfa(MfaRecord record) {
+        jdbc.update("""
+                INSERT INTO auth_mfa (user_id, secret, enabled, recovery_codes, created_at, confirmed_at)
+                VALUES (?, ?, ?, ?, now(), ?)
+                ON CONFLICT (user_id) DO UPDATE SET secret = EXCLUDED.secret, enabled = EXCLUDED.enabled,
+                    recovery_codes = EXCLUDED.recovery_codes, confirmed_at = EXCLUDED.confirmed_at
+                """, record.userId(), record.secret(), record.enabled(), writeRecoveryCodes(record.recoveryCodes()),
+                record.confirmedAt() == null ? null : java.sql.Timestamp.from(Instant.parse(record.confirmedAt())));
+    }
+
+    @Override
+    public void deleteMfa(String userId) {
+        jdbc.update("DELETE FROM auth_mfa WHERE user_id = ?", userId);
+    }
+
+    private List<String> readRecoveryCodes(String raw) {
+        if (raw == null || raw.isBlank()) return List.of();
+        try {
+            return objectMapper.readValue(raw, new com.fasterxml.jackson.core.type.TypeReference<List<String>>() { });
+        } catch (Exception exception) {
+            return List.of();
+        }
+    }
+
+    private String writeRecoveryCodes(List<String> codes) {
+        try {
+            return codes == null || codes.isEmpty() ? null : objectMapper.writeValueAsString(codes);
+        } catch (Exception exception) {
+            throw new IllegalStateException("failed to write recovery codes", exception);
+        }
+    }
+
     public List<UserAccount> loadUsers() {
         List<UserAccount> loaded = new ArrayList<>();
         // 先把绑定整表读进 map，避免一边查用户一边逐条查绑定
@@ -1087,6 +1189,7 @@ class AuthPostgresPersistence implements AuthPersistence {
         jdbc.update("DELETE FROM auth_invitation_usage_records");
         jdbc.update("DELETE FROM auth_sessions");
         jdbc.update("DELETE FROM auth_invitations");
+        jdbc.update("DELETE FROM auth_mfa");
         jdbc.update("DELETE FROM auth_users");
         jdbc.update("DELETE FROM app_idempotency_records");
         jdbc.update("DELETE FROM app_audit_logs");
@@ -1345,6 +1448,12 @@ class AuthPostgresPersistence implements AuthPersistence {
     }
 }
 
+record MfaRecord(String userId, String secret, boolean enabled, List<String> recoveryCodes, String createdAt, String confirmedAt) {
+}
+
+record MfaTicket(String userId, Instant expiresAt) {
+}
+
 @Service
 class AuthStore implements AuthSessionResolver {
     private static final Set<String> VALID_ROLES = Set.of("OWNER", "ADMIN", "HELPER", "USER");
@@ -1387,6 +1496,10 @@ class AuthStore implements AuthSessionResolver {
     private final Map<String, IdempotencyRecord> invitationIdempotency = new ConcurrentHashMap<>();
     private final Map<String, IdempotencyRecord> loginIdempotency = new ConcurrentHashMap<>();
     private final Map<String, Integer> loginFailures = new ConcurrentHashMap<>();
+    /** 两步验证：userId -> 记录（含未确认的 pending setup）。 */
+    private final Map<String, MfaRecord> mfaByUser = new ConcurrentHashMap<>();
+    /** 登录第二段的短期票据：ticket -> 用户与过期时间，5 分钟、一次性。 */
+    private final Map<String, MfaTicket> mfaTickets = new ConcurrentHashMap<>();
     /**
      * 注册尝试限流：按客户端 IP 计数，带 10 分钟时间窗口。
      *
@@ -1481,6 +1594,8 @@ class AuthStore implements AuthSessionResolver {
         invitationIdempotency.clear();
         loginIdempotency.clear();
         loginFailures.clear();
+        mfaByUser.clear();
+        mfaTickets.clear();
         registerAttempts.clear();
         passwordResetAttempts.clear();
         failNextSessionCreation = false;
@@ -1585,6 +1700,11 @@ class AuthStore implements AuthSessionResolver {
     }
 
     synchronized void seedLocalDevDataIfEmpty() {
+        if (mfaByUser.isEmpty()) {
+            for (MfaRecord record : persistence.loadMfa()) {
+                mfaByUser.put(record.userId(), record);
+            }
+        }
         if (!usersById.isEmpty()) {
             return;
         }
@@ -1781,6 +1901,107 @@ class AuthStore implements AuthSessionResolver {
         }
     }
 
+    synchronized Map<String, Object> mfaStatus(UserAccount user) {
+        MfaRecord record = mfaByUser.get(user.id);
+        boolean enabled = record != null && record.enabled();
+        return AuthController.mapOf(
+                "enabled", enabled,
+                "pendingSetup", record != null && !record.enabled(),
+                "recoveryCodesRemaining", enabled && record.recoveryCodes() != null ? record.recoveryCodes().size() : 0);
+    }
+
+    synchronized Map<String, Object> mfaSetup(UserAccount user) {
+        MfaRecord existing = mfaByUser.get(user.id);
+        if (existing != null && existing.enabled()) {
+            throw new ApiException(43121, HttpStatus.CONFLICT, "mfa already enabled");
+        }
+        String secret = existing != null ? existing.secret() : Totp.newSecret();
+        if (existing == null) {
+            MfaRecord record = new MfaRecord(user.id, secret, false, List.of(), Instant.now().toString(), null);
+            mfaByUser.put(user.id, record);
+            persistence.saveMfa(record);
+        }
+        return AuthController.mapOf("secret", secret, "otpauthUri", Totp.otpauthUri(secret, user.username));
+    }
+
+    synchronized Map<String, Object> mfaEnable(UserAccount user, String code) {
+        MfaRecord record = mfaByUser.get(user.id);
+        if (record == null) {
+            throw new ApiException(43120, HttpStatus.CONFLICT, "mfa not set up");
+        }
+        if (record.enabled()) {
+            throw new ApiException(43121, HttpStatus.CONFLICT, "mfa already enabled");
+        }
+        if (!Totp.verify(record.secret(), code, Instant.now().getEpochSecond())) {
+            throw new ApiException(41010, HttpStatus.UNAUTHORIZED, "invalid mfa code");
+        }
+        List<String> recoveryCodes = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            recoveryCodes.add(UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase(Locale.ROOT));
+        }
+        MfaRecord enabled = new MfaRecord(user.id, record.secret(), true, recoveryCodes,
+                record.createdAt(), Instant.now().toString());
+        mfaByUser.put(user.id, enabled);
+        persistence.saveMfa(enabled);
+        audit("AUTH_MFA_ENABLED", user, user, "SUCCESS", null, null, null);
+        return AuthController.mapOf("enabled", true, "recoveryCodes", recoveryCodes);
+    }
+
+    synchronized Map<String, Object> mfaDisable(UserAccount user, String password, String code) {
+        if (!encoder.matches(password, user.passwordHash)) {
+            throw new ApiException(41100, HttpStatus.UNAUTHORIZED, "invalid username or password");
+        }
+        MfaRecord record = mfaByUser.get(user.id);
+        if (record == null || !record.enabled()) {
+            throw new ApiException(43120, HttpStatus.CONFLICT, "mfa not enabled");
+        }
+        List<String> remaining = new ArrayList<>(record.recoveryCodes() == null ? List.of() : record.recoveryCodes());
+        boolean valid = Totp.verify(record.secret(), code, Instant.now().getEpochSecond());
+        if (!valid) {
+            valid = remaining.remove(code);
+        }
+        if (!valid) {
+            throw new ApiException(41010, HttpStatus.UNAUTHORIZED, "invalid mfa code");
+        }
+        mfaByUser.remove(user.id);
+        persistence.deleteMfa(user.id);
+        audit("AUTH_MFA_DISABLED", user, user, "SUCCESS", null, null, null);
+        return AuthController.mapOf("enabled", false);
+    }
+
+    /** 第二段登录：票据一次有效，动态码或恢复码都算通过。 */
+    synchronized Map<String, Object> loginMfa(HttpServletRequest request, String ticket, String code) {
+        MfaTicket pending = ticket == null ? null : mfaTickets.remove(ticket);
+        if (pending == null || pending.expiresAt().isBefore(Instant.now())) {
+            throw new ApiException(41011, HttpStatus.UNAUTHORIZED, "mfa ticket expired");
+        }
+        UserAccount user = usersById.get(pending.userId());
+        MfaRecord record = user == null ? null : mfaByUser.get(user.id);
+        if (record == null || !record.enabled()) {
+            throw new ApiException(43120, HttpStatus.CONFLICT, "mfa not enabled");
+        }
+        List<String> remaining = new ArrayList<>(record.recoveryCodes() == null ? List.of() : record.recoveryCodes());
+        boolean valid = Totp.verify(record.secret(), code, Instant.now().getEpochSecond());
+        if (!valid) {
+            valid = remaining.remove(code);
+            if (valid) {
+                MfaRecord updated = new MfaRecord(record.userId(), record.secret(), true, remaining,
+                        record.createdAt(), record.confirmedAt());
+                mfaByUser.put(user.id, updated);
+                persistence.saveMfa(updated);
+            }
+        }
+        if (!valid) {
+            throw new ApiException(41010, HttpStatus.UNAUTHORIZED, "invalid mfa code");
+        }
+        user.lastLoginAt = Instant.now();
+        audit("AUTH_LOGIN_MFA_SUCCESS", user, user, "SUCCESS", null, null, null);
+        Map<String, Object> payload = sessionPayload(user);
+        SessionRecord session = sessions.get(String.valueOf(payload.get("accessToken")));
+        persistence.persistLogin(request, user, session, null, null, payload, 200);
+        return payload;
+    }
+
     synchronized Map<String, Object> login(HttpServletRequest request, String username, String password, String idempotencyKey) {
         String signature = signature(username, password);
         if (idempotencyKey != null) {
@@ -1819,6 +2040,14 @@ class AuthStore implements AuthSessionResolver {
         }
         if ("DELETED".equals(user.status)) {
             throw new ApiException(43116, HttpStatus.CONFLICT, "user status conflict");
+        }
+        MfaRecord mfa = mfaByUser.get(user.id);
+        if (mfa != null && mfa.enabled()) {
+            String ticket = "mfa_" + UUID.randomUUID();
+            mfaTickets.put(ticket, new MfaTicket(user.id, Instant.now().plusSeconds(300)));
+            audit("AUTH_LOGIN_MFA_CHALLENGED", user, user, "SUCCESS", null, null, null);
+            persistence.persistReplayRequest(request, "anonymous", 200);
+            return AuthController.mapOf("mfaRequired", true, "mfaTicket", ticket, "expiresIn", 300);
         }
         loginFailures.remove(key);
         user.lastLoginAt = Instant.now();

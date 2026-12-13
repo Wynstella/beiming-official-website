@@ -7,7 +7,7 @@
 
 import { useState } from 'react'
 import { useAuth } from '../../hooks/useAuth'
-import { login } from '../../api/modules/account'
+import { login, loginMfa } from '../../api/modules/account'
 import { ApiError } from '../../types/api'
 import { describeApiError } from '../../api/errorMessages'
 import { img } from '../../constants/images'
@@ -24,6 +24,9 @@ export function LoginPageContent({ onClose, onSwitchToRegister }: LoginPageConte
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  // 两步验证第二段：拿到票据后换成 6 位码输入
+  const [mfaTicket, setMfaTicket] = useState('')
+  const [mfaCode, setMfaCode] = useState('')
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -31,10 +34,29 @@ export function LoginPageContent({ onClose, onSwitchToRegister }: LoginPageConte
     setLoading(true)
     try {
       const result = await login({ username, password })
+      if ('mfaRequired' in result) {
+        setMfaTicket(result.mfaTicket)
+        return
+      }
       setLogin(result.token, result.user)
       onClose()
     } catch (e) {
       setError(e instanceof ApiError ? describeApiError(e.code, e.message) : '登录失败，请稍后重试')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleMfaSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError('')
+    setLoading(true)
+    try {
+      const result = await loginMfa({ mfaTicket, code: mfaCode.trim() })
+      setLogin(result.token, result.user)
+      onClose()
+    } catch (e) {
+      setError(e instanceof ApiError ? describeApiError(e.code, e.message) : '动态码校验失败')
     } finally {
       setLoading(false)
     }
@@ -65,25 +87,53 @@ export function LoginPageContent({ onClose, onSwitchToRegister }: LoginPageConte
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-            <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="用户名" className="auth-input-light" required />
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="密码" className="auth-input-light" required />
-            <button type="submit" disabled={loading} className="btn-auth-light mt-2">
-              {loading ? '登录中...' : '登录'}
-            </button>
-          </form>
+          {mfaTicket ? (
+            <form onSubmit={handleMfaSubmit} className="flex flex-col gap-4">
+              <p className="text-sm text-paper-muted">这个账号开了两步验证，输入验证器里的 6 位数字。</p>
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="6 位动态码"
+                className="auth-input-light"
+                required
+              />
+              <button type="submit" disabled={loading || mfaCode.length !== 6} className="btn-auth-light mt-2">
+                {loading ? '校验中...' : '验证'}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setMfaTicket(''); setMfaCode(''); setError('') }}
+                className="text-xs text-paper-muted underline-offset-2 hover:underline"
+              >
+                返回重新登录
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+              <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="用户名" className="auth-input-light" required />
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="密码" className="auth-input-light" required />
+              <button type="submit" disabled={loading} className="btn-auth-light mt-2">
+                {loading ? '登录中...' : '登录'}
+              </button>
+            </form>
+          )}
 
-          <p className="text-sm text-paper-muted text-center mt-4">
-            还没有账号？{' '}
-            <button
-              type="button"
-              onClick={onSwitchToRegister}
-              className="font-medium hover:underline"
-              style={{ color: 'var(--color-indigo)' }}
-            >
-              注册
-            </button>
-          </p>
+          {!mfaTicket && (
+            <p className="text-sm text-paper-muted text-center mt-4">
+              还没有账号？{' '}
+              <button
+                type="button"
+                onClick={onSwitchToRegister}
+                className="font-medium hover:underline"
+                style={{ color: 'var(--color-indigo)' }}
+              >
+                注册
+              </button>
+            </p>
+          )}
         </div>
 
         {/* 温馨提示：贴底，注册页翻下来时被一起盖住。

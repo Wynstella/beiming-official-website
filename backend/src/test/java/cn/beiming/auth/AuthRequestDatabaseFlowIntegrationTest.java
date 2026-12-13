@@ -13,6 +13,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -25,6 +26,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -287,6 +289,85 @@ class AuthRequestDatabaseFlowIntegrationTest {
                 assertThat(result.next()).as(sql + " must return one row").isFalse();
             }
         }
+    }
+
+    @Test
+    void totpMfaEnablesChallengeLoginAndDisableInPostgreSql() throws Exception {
+        String token = loginToken();
+        JsonNode status = authExchange(HttpMethod.GET, "/api/v1/auth/mfa/status", token, null, 200);
+        assertThat(status.at("/data/enabled").asBoolean()).isFalse();
+
+        JsonNode setup = authExchange(HttpMethod.POST, "/api/v1/auth/mfa/setup", token, Map.of(), 200);
+        String secret = setup.at("/data/secret").asText();
+        assertThat(secret).isNotBlank();
+        assertThat(setup.at("/data/otpauthUri").asText()).startsWith("otpauth://totp/");
+
+        long now = Instant.now().getEpochSecond();
+        JsonNode enabled = authExchange(HttpMethod.POST, "/api/v1/auth/mfa/enable", token, Map.of("code", Totp.code(secret, now)), 200);
+        assertThat(enabled.at("/data/enabled").asBoolean()).isTrue();
+        assertThat(enabled.at("/data/recoveryCodes").size()).isEqualTo(10);
+        String recoveryCode = enabled.at("/data/recoveryCodes").get(0).asText();
+
+        try (Connection connection = openConnection()) {
+            assertSingleValue(connection, "SELECT enabled FROM auth_mfa m JOIN auth_users u ON u.user_id = m.user_id WHERE u.username = 'owner'", Boolean.TRUE);
+            assertSingleValue(connection, "SELECT COUNT(*) FROM auth_mfa m JOIN auth_users u ON u.user_id = m.user_id WHERE u.username = 'owner' AND m.confirmed_at IS NOT NULL", 1L);
+        }
+
+        // 已启用后，密码通过只给 mfaTicket，不发 accessToken
+        JsonNode challenged = anonymousExchange(HttpMethod.POST, "/api/v1/auth/login", Map.of("username", "owner", "password", "Password12345"), 200);
+        assertThat(challenged.at("/data/mfaRequired").asBoolean()).isTrue();
+        assertThat(challenged.at("/data/accessToken").isMissingNode() || challenged.at("/data/accessToken").isNull()).isTrue();
+        String ticket = challenged.at("/data/mfaTicket").asText();
+        assertThat(ticket).isNotBlank();
+
+        JsonNode completed = anonymousExchange(HttpMethod.POST, "/api/v1/auth/login/mfa", Map.of("mfaTicket", ticket, "code", Totp.code(secret, Instant.now().getEpochSecond())), 200);
+        String mfaToken = completed.at("/data/accessToken").asText();
+        assertThat(mfaToken).startsWith("ses_");
+
+        // 恢复码也能关闭；关闭后再次登录直接发 token
+        JsonNode disabled = authExchange(HttpMethod.POST, "/api/v1/auth/mfa/disable", mfaToken, Map.of("password", "Password12345", "code", recoveryCode), 200);
+        assertThat(disabled.at("/data/enabled").asBoolean()).isFalse();
+        JsonNode direct = anonymousExchange(HttpMethod.POST, "/api/v1/auth/login", Map.of("username", "owner", "password", "Password12345"), 200);
+        assertThat(direct.at("/data/accessToken").asText()).startsWith("ses_");
+
+        try (Connection connection = openConnection()) {
+            assertSingleValue(connection, "SELECT COUNT(*) FROM auth_mfa m JOIN auth_users u ON u.user_id = m.user_id WHERE u.username = 'owner'", 0L);
+        }
+        System.out.println("SQL evidence: TOTP MFA enabled in auth_mfa, login challenged with mfaTicket, recovered and disabled, then login returned a session directly.");
+    }
+
+    private String loginToken() throws Exception {
+        JsonNode json = anonymousExchange(HttpMethod.POST, "/api/v1/auth/login", Map.of("username", "owner", "password", "Password12345"), 200);
+        return json.at("/data/accessToken").asText();
+    }
+
+    private JsonNode anonymousExchange(HttpMethod method, String path, Map<String, Object> body, int expectedStatus) throws Exception {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("X-Request-Id", "req-mfa-" + UUID.randomUUID());
+        ResponseEntity<String> response = http.exchange(
+                "http://127.0.0.1:" + port + path,
+                method,
+                new HttpEntity<>(body == null ? null : objectMapper.writeValueAsString(body), headers),
+                String.class
+        );
+        assertThat(response.getStatusCode().value()).isEqualTo(expectedStatus);
+        return objectMapper.readTree(response.getBody());
+    }
+
+    private JsonNode authExchange(HttpMethod method, String path, String token, Map<String, Object> body, int expectedStatus) throws Exception {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setBearerAuth(token);
+        headers.set("X-Request-Id", "req-mfa-" + UUID.randomUUID());
+        ResponseEntity<String> response = http.exchange(
+                "http://127.0.0.1:" + port + path,
+                method,
+                new HttpEntity<>(body == null ? null : objectMapper.writeValueAsString(body), headers),
+                String.class
+        );
+        assertThat(response.getStatusCode().value()).isEqualTo(expectedStatus);
+        return objectMapper.readTree(response.getBody());
     }
 
     private static void assertSingleValue(Connection connection, String sql, Object first, Object second, Object third, Object expected) throws Exception {

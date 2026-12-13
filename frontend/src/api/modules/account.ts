@@ -95,10 +95,22 @@ export const register = async (body: unknown): Promise<LoginResult> => {
   })
   return { token: session.accessToken, user: mapBackendUser(session.user) }
 }
-export const login = async (body: unknown): Promise<LoginResult> => {
-  const session = await post<BackendSessionPayload>(ep.auth.login(), body)
+export type LoginMfaChallenge = { mfaRequired: true; mfaTicket: string }
+export const login = async (body: unknown): Promise<LoginResult | LoginMfaChallenge> => {
+  const session = await post<BackendSessionPayload & { mfaRequired?: boolean; mfaTicket?: string }>(ep.auth.login(), body)
+  // 已启用两步验证：密码通过只给短期票据，真正发 token 的是 /auth/login/mfa
+  if (session.mfaRequired) return { mfaRequired: true, mfaTicket: session.mfaTicket ?? '' }
   return { token: session.accessToken, user: mapBackendUser(session.user) }
 }
+export const loginMfa = async (body: { mfaTicket: string; code: string }): Promise<LoginResult> => {
+  const session = await post<BackendSessionPayload>(ep.auth.loginMfa(), body)
+  return { token: session.accessToken, user: mapBackendUser(session.user) }
+}
+export type MfaStatus = { enabled: boolean; pendingSetup: boolean; recoveryCodesRemaining: number }
+export const getMfaStatus = () => get<MfaStatus>(ep.auth.mfaStatus())
+export const setupMfa = () => post<{ secret: string; otpauthUri: string }>(ep.auth.mfaSetup())
+export const enableMfa = (code: string) => post<{ enabled: boolean; recoveryCodes: string[] }>(ep.auth.mfaEnable(), { code })
+export const disableMfa = (password: string, code: string) => post<{ enabled: boolean }>(ep.auth.mfaDisable(), { password, code })
 /**
  * 注册前发邮箱验证码，不需要登录态。
  * 花蝉 2026-12-01：注册时就绑 QQ 邮箱，以后可以用邮箱登录。

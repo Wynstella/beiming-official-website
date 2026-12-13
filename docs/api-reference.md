@@ -167,6 +167,22 @@ PostgreSQL 是 `auth` 正式持久化验收依据。成功写接口必须经 `Sp
 
 审计动作固定为 `AUTH_REGISTER_SUCCESS`、`AUTH_LOGIN_SUCCESS`、`AUTH_LOGOUT_SUCCESS`、`AUTH_LOGIN_RISK_BLOCKED`、`AUTH_SESSION_REVOKED`、`AUTH_PASSWORD_CHANGED`、`AUTH_PASSWORD_RESET_REQUESTED`、`AUTH_PASSWORD_RESET_CONFIRMED`、`AUTH_PASSWORD_RESET_FAILED`、`AUTH_MINECRAFT_BOUND`、`AUTH_MINECRAFT_UNBOUND`、`AUTH_USER_UPDATED`、`AUTH_ROLE_PERMISSION_UPDATED`、`AUTH_INVITATION_CREATED`、`AUTH_INVITATION_DISABLED`、`AUTH_ADMIN_INVITATION_USED` 和 `AUTH_AUDIT_COMPENSATION_RECORDED`。审计记录不得泄露 `Authorization`、Cookie、原始 token、邀请码明文或密码；审计写入失败必须阻断对应写操作并返回 `500/51100`。
 
+### 两步验证（TOTP）
+
+密码通过后再验一次 6 位动态码。**未启用 MFA 的用户登录响应一个字节都不变**——这是硬约束，避免所有登录测试与登录页跟着抖动。
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/auth/mfa/status` | 登录 | `{enabled, pendingSetup, recoveryCodesRemaining}`。 |
+| POST | `/api/v1/auth/mfa/setup` | 登录 | 生成（或复用未确认的）密钥，返回 `{secret, otpauthUri}`；不会自动启用。 |
+| POST | `/api/v1/auth/mfa/enable` | 登录 | 请求 `{code}`；校验通过后启用，返回 `{enabled:true, recoveryCodes:[10 个一次性码]}`。 |
+| POST | `/api/v1/auth/mfa/disable` | 登录 | 请求 `{password, code}`，`code` 可以是 TOTP 或恢复码；关闭后删除密钥。 |
+| POST | `/api/v1/auth/login/mfa` | 匿名 | 请求 `{mfaTicket, code}`；`code` 可为 TOTP 或恢复码，返回与登录成功完全相同的 `{accessToken, tokenType, expiresAt, user}`。 |
+
+登录两段：已启用 MFA 的用户在 `POST /auth/login` 密码通过后，返回 `{mfaRequired:true, mfaTicket}`（HTTP 200，无 accessToken）。`mfaTicket` 5 分钟有效、一次性；过期或未知返回 401/41011。动态码错误返回 401/41010；对未启用用户调用 enable 返回 409/43120；已启用再 enable 返回 409/43121。
+
+存储：`auth_mfa(user_id, secret, enabled, recovery_codes, created_at, confirmed_at)`，密钥与恢复码随用户一起读写；`mfaTicket` 与失败的动态码尝试放内存（5 分钟窗口，重启后重新登录即可）。恢复码只在启用时明文返回一次，之后只保留数量。
+
 ## profile 模块接口
 
 `profile` 由 `business-core` 承载，路径前缀为 `/api/v1/profile`，负责成员公开档案、成员组、成员状态、Minecraft 身份快照、成员里程碑和作品快照。公开读取接口不要求登录；当前用户接口要求 `Authorization: Bearer <token>` 或可信网关身份头；后台读取接口要求 `HELPER`、`ADMIN` 或 `OWNER`；后台写接口要求 `ADMIN` 或 `OWNER`；审计读取接口要求 `ADMIN` 或 `OWNER`。`profile` 只能使用认证上下文、可信网关头和 auth 用户快照字段，不得直接读取 auth 数据库表。

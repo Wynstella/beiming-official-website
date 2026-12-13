@@ -21,6 +21,10 @@ vi.mock('../../api/modules/account', () => ({
   changePassword: (body: { oldPassword: string; newPassword: string }) => changePassword(body),
   bindMinecraft: (body: { minecraftName: string; minecraftPlatform: string }) => bindMinecraft(body),
   unbindMinecraft: () => unbindMinecraft(),
+  getMfaStatus: async () => ({ enabled: false, pendingSetup: false, recoveryCodesRemaining: 0 }),
+  setupMfa: async () => ({ secret: 'JBSWY3DPEHPK3PXP', otpauthUri: 'otpauth://totp/x' }),
+  enableMfa: async () => ({ enabled: true, recoveryCodes: [] }),
+  disableMfa: async () => ({ enabled: false }),
 }))
 
 let mockUser: Record<string, unknown> | null = { userId: 'usr_1', role: 'USER', username: 'fan', minecraftName: null }

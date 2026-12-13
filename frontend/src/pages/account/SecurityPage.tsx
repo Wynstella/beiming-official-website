@@ -10,6 +10,7 @@ import { InkStroke } from '../../components/common/InkStroke'
 import { useCurrentUser } from '../../hooks/useCurrentUser'
 import { changePassword, bindMinecraft, unbindMinecraft } from '../../api/modules/account'
 import { ApiError } from '../../types/api'
+import { MfaSection } from '../../components/account/MfaSection'
 
 /** 游戏平台 —— 顺序按花蝉定的优先级：正版 > LittleSkin > 北冥皮肤站 > 离线 */
 const PLATFORMS = [
@@ -106,6 +107,8 @@ export function SecurityPage() {
           {pwdMsg && <span className="text-xs text-jade">{pwdMsg}</span>}
         </form>
       </div>
+
+      <MfaSection />
 
       <div className="panel-ink p-4">
         <h2 className="font-display text-sm text-ochre mb-3">游戏账号绑定</h2>
