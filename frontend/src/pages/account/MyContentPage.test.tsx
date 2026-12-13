@@ -52,6 +52,15 @@ const myReport: MyContentReport = {
   createdAt: '2026-12-08T04:12:00Z',
 }
 
+const bookmarkEntry = {
+  bookmark: { bookmarkId: 'bm-1', releaseId: 'rel-1', status: 'ACTIVE', createdAt: '2026-12-13T10:00:00Z' },
+  release: {
+    releaseId: 'rel-1', versionName: 'v1.4.0', title: '线路探测上线',
+    summary: '服务器状态改成真实探测。', releasedAt: '2026-12-10T00:00:00Z',
+  },
+}
+const bookmarksPage = { items: [bookmarkEntry], page: 1, pageSize: 10, total: 1 }
+
 const postsPage = { items: [draftPost, returnedPost], page: 1, pageSize: 10, total: 2 }
 const favoritesPage = { items: [approvedPost], page: 1, pageSize: 10, total: 1 }
 const reportsPage = { items: [myReport], page: 1, pageSize: 10, total: 1 }
@@ -60,11 +69,14 @@ const emptyPage = { items: [], page: 1, pageSize: 10, total: 0 }
 const getMyPosts = vi.fn(async (_params?: unknown) => postsPage)
 const getMyFavorites = vi.fn(async (_params?: unknown) => favoritesPage)
 const getMyReports = vi.fn(async (_params?: unknown) => reportsPage)
+type BookmarkPage = { items: unknown[]; page: number; pageSize: number; total: number }
+const getMyBookmarks = vi.fn(async (_params?: unknown): Promise<BookmarkPage> => bookmarksPage)
 
 vi.mock('../../api/modules/community', () => ({
   getMyPosts: (params?: unknown) => getMyPosts(params),
   getMyFavorites: (params?: unknown) => getMyFavorites(params),
   getMyReports: (params?: unknown) => getMyReports(params),
+  getMyBookmarks: (params?: unknown) => getMyBookmarks(params),
 }))
 
 import { MyContentPage } from './MyContentPage'
@@ -86,6 +98,7 @@ describe('MyContentPage', () => {
     getMyPosts.mockImplementation(async () => postsPage)
     getMyFavorites.mockImplementation(async () => favoritesPage)
     getMyReports.mockImplementation(async () => reportsPage)
+    getMyBookmarks.mockImplementation(async () => bookmarksPage)
   })
 
   it('默认在「我的帖子」：草稿与待修改都在列表里，状态徽标与审核意见可见', async () => {
@@ -149,5 +162,42 @@ describe('MyContentPage', () => {
     // 46210 没有中文映射（后端原文直出 + 错误码），所以按「重试」按钮判定，不赌文案。
     expect(await screen.findByRole('button', { name: '重试' })).toBeTruthy()
     expect(screen.queryByText('还没发过帖子')).toBeNull()
+  })
+
+  it('「版本书签」列出收藏的版本，带版本号与收藏时间', async () => {
+    renderPage()
+    await screen.findByText('我的草稿帖')
+
+    fireEvent.click(screen.getByRole('tab', { name: /版本书签/ }))
+
+    expect(await screen.findByText('线路探测上线')).toBeTruthy()
+    expect(screen.getByText('v1.4.0')).toBeTruthy()
+    expect(screen.getByText(/收藏于/)).toBeTruthy()
+    expect(getMyBookmarks).toHaveBeenCalledTimes(1)
+  })
+
+  it('书签为空时给空态，不跟「我的收藏」搞混', async () => {
+    getMyBookmarks.mockImplementation(async () => emptyPage)
+    renderPage()
+    await screen.findByText('我的草稿帖')
+
+    fireEvent.click(screen.getByRole('tab', { name: /版本书签/ }))
+
+    expect(await screen.findByText('还没有收藏版本')).toBeTruthy()
+    // 社区帖子的空态文案不该在这里出现
+    expect(screen.queryByText('还没有收藏')).toBeNull()
+  })
+
+  it('书签条目缺版本摘要时不崩，降级成「不可用」', async () => {
+    getMyBookmarks.mockImplementation(async () => ({
+      items: [{ bookmark: { bookmarkId: 'bm-2', releaseId: 'rel-gone', status: 'ACTIVE' } }],
+      page: 1, pageSize: 10, total: 1,
+    }))
+    renderPage()
+    await screen.findByText('我的草稿帖')
+
+    fireEvent.click(screen.getByRole('tab', { name: /版本书签/ }))
+
+    expect(await screen.findByText('（版本信息已不可用）')).toBeTruthy()
   })
 })

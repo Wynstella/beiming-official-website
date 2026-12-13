@@ -26,6 +26,7 @@ import { AdjacentNav } from '../../components/content/navigation'
 import { useRequest } from '../../hooks/useRequest'
 import { useDocumentMeta } from '../../app/useDocumentMeta'
 import { getChangelogRelease, getChangelogReleases } from '../../api/modules/public'
+import { bookmarkRelease, getMyBookmarks, unbookmarkRelease } from '../../api/modules/community'
 import { ROUTES } from '../../constants/routes'
 import { changelogTypeLabel, impactLabel } from '../../components/content/format'
 import type { PageResult } from '../../types/api'
@@ -166,6 +167,57 @@ export function ChangelogDetailPage() {
       }))
     : []
 
+  /**
+   * 收藏（2026-12-13）。两处细节别动：
+   * 1. 只更新 bookmarked 这一个 state，不重绘整页 —— 连点时第二下会落在旧节点上，
+   *    这是收藏按钮最容易踩的坑（键盘/触屏双击尤其明显）。
+   * 2. 收藏状态从 /changelog/me/bookmarks 反查，不新增「单条是否已收藏」接口。
+   *    书签量级小，一页 200 条足够覆盖；真过万再说。
+   */
+  const [bookmarked, setBookmarked] = useState(false)
+  const [bookmarkBusy, setBookmarkBusy] = useState(false)
+  const [bookmarkHint, setBookmarkHint] = useState('')
+
+  useEffect(() => {
+    if (!user || !id) {
+      setBookmarked(false)
+      return
+    }
+    let alive = true
+    getMyBookmarks({ page: 1, pageSize: 200 })
+      .then((res) => {
+        if (!alive) return
+        const hit = (res.items ?? []).some(
+          (entry) => entry.release?.releaseId === id && entry.bookmark?.status !== 'CANCELED',
+        )
+        setBookmarked(hit)
+      })
+      .catch(() => {
+        // 没登录或接口挂了都不该挡住正文阅读，静默降级成「未收藏」。
+        if (alive) setBookmarked(false)
+      })
+    return () => {
+      alive = false
+    }
+  }, [user, id, reloadKey])
+
+  const toggleBookmark = async () => {
+    if (!id || bookmarkBusy) return
+    setBookmarkBusy(true)
+    setBookmarkHint('')
+    const next = !bookmarked
+    try {
+      if (next) await bookmarkRelease(id)
+      else await unbookmarkRelease(id)
+      setBookmarked(next)
+      setBookmarkHint(next ? '已收进「我的内容 · 版本书签」' : '已取消收藏')
+    } catch (err) {
+      // 常见是没登录（401/41001）。别弹一整页错误，正文还在，就一行提示。
+      setBookmarkHint(err instanceof Error && err.message ? '收藏失败，请稍后再试' : '收藏失败')
+    } finally {
+      setBookmarkBusy(false)
+    }
+  }
   useEffect(() => {
     if (id) run(() => getChangelogRelease(id) as Promise<ChangelogReleaseDetail>)
   }, [run, id, reloadKey])
@@ -230,7 +282,26 @@ export function ChangelogDetailPage() {
                 {data.releasedAt && <span>发布于 <TimeDisplay iso={data.releasedAt} /></span>}
                 {data.effectiveAt && <span>生效于 <TimeDisplay iso={data.effectiveAt} /></span>}
                 {data.minecraftVersion && <span>适配 {data.minecraftVersion}</span>}
+                {/* 只有登录用户才给收藏按钮：公开页摆一个点了 401 的按钮比不摆更糟。 */}
+                {user && (
+                  <button
+                    type="button"
+                    onClick={() => void toggleBookmark()}
+                    disabled={bookmarkBusy}
+                    aria-pressed={bookmarked}
+                    className={`ml-auto inline-flex items-center gap-1 rounded border px-2 py-1 text-xs transition-colors disabled:opacity-60 ${
+                      bookmarked
+                        ? 'border-ochre/50 bg-ochre/10 text-ochre'
+                        : 'border-rim text-text-muted hover:border-ochre/50 hover:text-ochre'
+                    }`}
+                  >
+                    {bookmarked ? '已收藏' : '收藏这个版本'}
+                  </button>
+                )}
               </div>
+              {bookmarkHint && (
+                <p className="mt-2 text-right text-[11px] text-text-faint" role="status">{bookmarkHint}</p>
+              )}
             </header>
 
             {data.summary && (

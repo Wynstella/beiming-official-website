@@ -141,7 +141,23 @@ export const watchEvent = (eventId: string) => post<unknown>(ep.calendar.watch(e
 export const unwatchEvent = (eventId: string) => post<unknown>(ep.calendar.unwatch(eventId))
 
 // ── 更新日志（用户侧） ──
-export const getMyBookmarks = () => get<unknown>(ep.changelog.meBookmarks())
+/**
+ * 我的版本书签。2026-12-13：原来不带分页，页面要接「我的内容」第四页就必须支持 page/pageSize，
+ * 后端 GET /changelog/me/bookmarks 本来就收 page、pageSize、status，这里补齐参数。
+ */
+export interface ChangelogBookmarkEntry {
+  bookmark?: { bookmarkId?: string; releaseId?: string; status?: string; createdAt?: string }
+  release?: {
+    releaseId?: string
+    versionName?: string
+    title?: string
+    summary?: string
+    type?: string
+    releasedAt?: string
+  }
+}
+export const getMyBookmarks = (params?: { page?: number; pageSize?: number }) =>
+  get<PageResult<ChangelogBookmarkEntry>>(ep.changelog.meBookmarks(), { params })
 export const bookmarkRelease = (releaseId: string) => post<unknown>(ep.changelog.bookmark(releaseId))
 export const unbookmarkRelease = (releaseId: string) => post<unknown>(ep.changelog.unbookmark(releaseId))
 

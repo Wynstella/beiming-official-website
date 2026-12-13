@@ -19,7 +19,7 @@
  */
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Bookmark, FileText, Flag, PenLine } from 'lucide-react'
+import { BookMarked, Bookmark, FileText, Flag, PenLine } from 'lucide-react'
 import { PageLayout } from '../../components/layout/PageLayout'
 import { LoadingState } from '../../components/feedback/LoadingState'
 import { EmptyState } from '../../components/feedback/EmptyState'
@@ -27,6 +27,11 @@ import { ErrorState } from '../../components/feedback/ErrorState'
 import { Pagination } from '../../components/data-display/Pagination'
 import { useRequest } from '../../hooks/useRequest'
 import { getMyFavorites, getMyPosts, getMyReports } from '../../api/modules/community'
+import { getMyBookmarks } from '../../api/modules/community'
+import type { ChangelogBookmarkEntry } from '../../api/modules/community'
+
+/** 版本书签条目。后端把书签记录和版本摘要分两层给，字段全是可选的。 */
+type BookmarkEntry = ChangelogBookmarkEntry
 import type { MyContentPost, MyContentReport } from '../../api/modules/community'
 import { describeApiError } from '../../api/errorMessages'
 import { ROUTES } from '../../constants/routes'
@@ -34,12 +39,18 @@ import type { PageResult } from '../../types/api'
 
 const PAGE_SIZE = 10
 
-type Tab = 'posts' | 'favorites' | 'reports'
+type Tab = 'posts' | 'favorites' | 'reports' | 'bookmarks'
 
 const TABS: { key: Tab; label: string; icon: typeof FileText }[] = [
   { key: 'posts', label: '我的帖子', icon: FileText },
   { key: 'favorites', label: '我的收藏', icon: Bookmark },
   { key: 'reports', label: '我的举报', icon: Flag },
+  /**
+   * 版本书签（2026-12-13）：更新日志详情页的收藏落到这里。
+   * 跟「我的收藏」不是一回事 —— 那个收的是社区帖子，走 /community/me/favorites；
+   * 这个收的是版本发布，走 /changelog/me/bookmarks，两套存储互不相通。
+   */
+  { key: 'bookmarks', label: '版本书签', icon: BookMarked },
 ]
 
 /** 帖子状态 → 中文与配色。后端 POST_STATUSES 里的九个状态一个不漏，未知值保留原文。 */
@@ -115,9 +126,15 @@ export function MyContentPage() {
 
   const postReq = useRequest<PageResult<MyContentPost>>()
   const reportReq = useRequest<PageResult<MyContentReport>>()
-  const active = tab === 'reports' ? reportReq : postReq
+  /**
+   * 书签条目是 `{bookmark, release}` 两层包着的（后端把书签记录和版本摘要一起给），
+   * 不是帖子那种扁平结构，所以单独一个请求容器，别硬塞进 postReq。
+   */
+  const bookmarkReq = useRequest<PageResult<BookmarkEntry>>()
+  const active = tab === 'reports' ? reportReq : tab === 'bookmarks' ? bookmarkReq : postReq
   const { run: runPosts } = postReq
   const { run: runReports } = reportReq
+  const { run: runBookmarks } = bookmarkReq
 
   // 切 tab 回到第一页：停在「第 3 页的收藏」再切到帖子，会是一片空。
   useEffect(() => {
@@ -129,15 +146,20 @@ export function MyContentPage() {
       void runReports(() => getMyReports({ page, pageSize: PAGE_SIZE }))
       return
     }
+    if (tab === 'bookmarks') {
+      void runBookmarks(() => getMyBookmarks({ page, pageSize: PAGE_SIZE }) as Promise<PageResult<BookmarkEntry>>)
+      return
+    }
     void runPosts(() =>
       tab === 'favorites'
         ? getMyFavorites({ page, pageSize: PAGE_SIZE })
         : getMyPosts({ page, pageSize: PAGE_SIZE }),
     )
-  }, [tab, page, runPosts, runReports])
+  }, [tab, page, runPosts, runReports, runBookmarks])
 
   const posts = postReq.data?.items ?? []
   const reports = reportReq.data?.items ?? []
+  const bookmarks = bookmarkReq.data?.items ?? []
   const total = active.data?.total ?? 0
 
   return (
@@ -179,6 +201,8 @@ export function MyContentPage() {
             message={describeApiError(active.error.code, active.error.message)}
             onRetry={() => {
               if (tab === 'reports') void runReports(() => getMyReports({ page, pageSize: PAGE_SIZE }))
+              else if (tab === 'bookmarks')
+                void runBookmarks(() => getMyBookmarks({ page, pageSize: PAGE_SIZE }) as Promise<PageResult<BookmarkEntry>>)
               else
                 void runPosts(() =>
                   tab === 'favorites'
@@ -189,7 +213,7 @@ export function MyContentPage() {
           />
         )}
 
-        {!active.loading && !active.error && tab !== 'reports' && posts.length === 0 && (
+        {!active.loading && !active.error && (tab === 'posts' || tab === 'favorites') && posts.length === 0 && (
           <EmptyState
             title={tab === 'posts' ? '还没发过帖子' : '还没有收藏'}
             text={
@@ -225,7 +249,22 @@ export function MyContentPage() {
           />
         )}
 
-        {!active.loading && !active.error && tab !== 'reports' && posts.length > 0 && (
+        {!active.loading && !active.error && tab === 'bookmarks' && bookmarks.length === 0 && (
+          <EmptyState
+            title="还没有收藏版本"
+            text="在更新日志详情页点「收藏」，收过的版本会列在这里，版本下线了也还找得到。"
+            action={
+              <Link
+                to={ROUTES.CHANGELOG}
+                className="inline-flex items-center gap-1.5 rounded-md border border-ochre/40 px-3 py-1.5 text-sm text-ochre hover:border-ochre focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ochre/60"
+              >
+                去看更新日志
+              </Link>
+            }
+          />
+        )}
+
+        {!active.loading && !active.error && (tab === 'posts' || tab === 'favorites') && posts.length > 0 && (
           <ul className="divide-y divide-ink-600/20">
             {posts.map((post) => (
               <li key={post.postId} className="py-4">
@@ -333,6 +372,47 @@ export function MyContentPage() {
           </ul>
         )}
 
+
+        {/* 版本书签（2026-12-13）：条目是 {bookmark, release} 两层，字段都可能缺，
+            所以每一项都做空值兜底，缺版本摘要时至少让人看见「这个版本还在收藏里」。 */}
+        {!active.loading && !active.error && tab === 'bookmarks' && bookmarks.length > 0 && (
+          <ul className="divide-y divide-ink-600/20">
+            {bookmarks.map((entry, index) => {
+              const release = entry.release
+              const bookmark = entry.bookmark
+              const releaseId = release?.releaseId ?? bookmark?.releaseId ?? `bookmark-${index}`
+              const title = release?.title || release?.versionName || '（版本信息已不可用）'
+              const cancelled = bookmark?.status === 'CANCELED'
+              return (
+                <li key={bookmark?.bookmarkId ?? releaseId} className="py-4">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    {release?.versionName && (
+                      <span className="text-[13px] font-medium text-ochre">{release.versionName}</span>
+                    )}
+                    <Link
+                      to={ROUTES.CHANGELOG_DETAIL.replace(':id', releaseId)}
+                      className="truncate text-[15px] font-medium text-text-primary underline-offset-4 hover:text-ochre hover:underline"
+                    >
+                      {title}
+                    </Link>
+                    {cancelled && <span className="chip-ink">已取消收藏</span>}
+                  </div>
+
+                  {release?.summary && (
+                    <p className="mt-1 line-clamp-2 text-[13px] leading-relaxed text-text-muted">
+                      {release.summary}
+                    </p>
+                  )}
+
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text-faint">
+                    {release?.releasedAt && <span>发布于 {formatTime(release.releasedAt)}</span>}
+                    {bookmark?.createdAt && <span>收藏于 {formatTime(bookmark.createdAt)}</span>}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
         {!active.loading && !active.error && total > PAGE_SIZE && (
           <Pagination page={page} pageSize={PAGE_SIZE} total={total} onChange={setPage} />
         )}

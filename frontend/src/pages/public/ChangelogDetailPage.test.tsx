@@ -35,11 +35,24 @@ vi.mock('../../api/modules/public', () => ({
   getChangelogReleases: (params?: Record<string, unknown>) => getChangelogReleases(params),
 }))
 
-/* 管理侧栏只在 staff 登录后出现 */
+/* 收藏相关（2026-12-13）：详情页会反查书签判断「已收藏」，并调收藏/取消接口 */
+const getMyBookmarks = vi.fn(async (_params?: unknown): Promise<{ items: unknown[]; page: number; pageSize: number; total: number }> => ({
+  items: [], page: 1, pageSize: 200, total: 0,
+}))
+const bookmarkRelease = vi.fn(async (_id: string): Promise<unknown> => ({}))
+const unbookmarkRelease = vi.fn(async (_id: string): Promise<unknown> => ({}))
+vi.mock('../../api/modules/community', () => ({
+  getMyBookmarks: (params?: unknown) => getMyBookmarks(params),
+  bookmarkRelease: (id: string) => bookmarkRelease(id),
+  unbookmarkRelease: (id: string) => unbookmarkRelease(id),
+}))
+
+/* 管理侧栏只在 staff 登录后出现；mockUser 用来单独模拟「普通登录用户」 */
 let mockStaff = false
+let mockUser: { userId: string; role: string } | null = null
 vi.mock('../../hooks/usePermissions', () => ({
   usePermissions: () => ({
-    user: mockStaff ? { userId: 'usr_admin', role: 'ADMIN' } : null,
+    user: mockStaff ? { userId: 'usr_admin', role: 'ADMIN' } : mockUser,
     canAccessAdmin: mockStaff,
     hasRole: () => mockStaff,
     hasCapability: () => false,
@@ -142,5 +155,24 @@ describe('更新日志详情页', () => {
     expect(screen.getByText('提交审核')).toBeTruthy()
     // 草稿直接发布是后端会拒的动作，界面不该给
     expect(screen.queryByText('发布')).toBeNull()
+  })
+
+  it('登录用户点「收藏这个版本」会调收藏接口，并就地变成「已收藏」', async () => {
+    mockStaff = false
+    mockUser = { userId: 'usr_reader', role: 'USER' }
+    render(
+      <MemoryRouter initialEntries={['/changelog/r-1']}>
+        <Routes>
+          <Route path="/changelog/:id" element={<ChangelogDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    const btn = await screen.findByRole('button', { name: '收藏这个版本' })
+    fireEvent.click(btn)
+
+    expect(bookmarkRelease).toHaveBeenCalledWith('r-1')
+    // 局部更新：按钮文案就地切换，不重绘整页
+    expect(await screen.findByRole('button', { name: '已收藏' })).toBeTruthy()
   })
 })
