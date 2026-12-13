@@ -3318,3 +3318,13 @@ D6 高风险操作与审批、D7 六个扩展模块控制台、D8 站内私信�
 - `GuideArticle` 的 `visibleFrom/visibleUntil/verifiedAt/expiresAt/createdAt/updatedAt` 默认值 → 实例创建时刻（有效期 +365 天）。原来写死 2026-12-31，元旦一过按 `isPublicVisible()` 判断靠默认值的指南会同时永久不可见。
 - `ActivityRecord` 的 `startAt/endAt` 默认值 → 现在 +1h / +3h（原来 2026-06-01，任何走到默认值的活动一创建就是过去时）。
 - 线路空态、资源「暂不可下载」两处前端本来就有对应空态/禁用态，本轮只核对，没改。剩 `calendar/changelog/serverstatus` 里的固定日期都是种子数据，且都有 `seed` 标记，保留。
+
+**D8/D9/D10 验收证据（2026-12-13 容器实测）**
+- D8：admin 开会话 → owner 发「容器实测：D8 私信链路」→ admin 列表 unread=1 → 已读后 0 → admin 回「收到，双向通了」→ owner 看到 2 条；屏蔽后发 → `409/49502`；给自己发 → `400/40001`；匿名 → `401/41001`。`docker restart beiming-backend` 后重读仍是那 2 条（Postgres 真落库，不是内存假象）。
+- D9：`GET /api/v1/server-status/instances/{id}` 返回 `players=[]`、`playersSupported=false`；线上实例库当前为空（`instances` 0 条），所以只做到「字段形状 + 空态」，没有真实名单可验。
+- D10：新建指南返回 `createdAt=2026-12-13T10:28:55Z`（不再是 5-20）；新建活动返回 `startAt` = 现在 +60 分、`endAt` = 现在 +180 分；资源建带 `visibleFrom` 的条目，`resource_items.visible_from` 真写进库。
+- 后端全量 874/874 通过（含新增 2 条私信集成用例），前端 95 文件 474 例全过、`npm run build` exit 0、三容器 healthy。
+
+**D10 内容侧还剩两件需要花蝉给数据（不是代码问题）**
+1. 线路空态：`server_status_lines` 0 行。前端已有「还没有可用的线路」空态，真线路（名称/地址/端口/类型）要花蝉给，后台录入后自动出现。
+2. 资源不可下载：公开资源列表现在 16 条**全是演示/验收数据**（Auth Doc、Future Pack、验收资源v2 这些英文演示名）。这是官网最难看的一处——访客打开资源页看到的是测试数据。要么给真实下载入口，要么下架演示数据；删数据属高风险操作，等花蝉点头再动。
