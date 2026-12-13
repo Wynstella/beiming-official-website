@@ -34,6 +34,7 @@ import { ROUTES } from '../../constants/routes'
 import { useNotifyStore } from '../../notify/notifyStore'
 import type { NotificationSummary } from '../../types/domain'
 import type { PageResult } from '../../types/api'
+import { NotificationPreferenceDrawer } from '../../components/notification/PreferenceDrawer'
 
 const TYPE_LABEL: Record<string, string> = {
   SYSTEM: '系统',
@@ -96,6 +97,7 @@ export function NotificationPage() {
   const [type, setType] = useState('')
   const [sourceModule, setSourceModule] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [preferencesOpen, setPreferencesOpen] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
@@ -237,13 +239,21 @@ export function NotificationPage() {
               </span>
             )}
           </div>
-          <button
-            onClick={handleMarkAll}
-            disabled={busyId === '__all__' || unreadCount === 0}
-            className="btn-ink-ghost text-xs disabled:opacity-40"
-          >
-            全部标记已读
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setPreferencesOpen(true)}
+              className="btn-ink-ghost text-xs"
+            >
+              通知设置
+            </button>
+            <button
+              onClick={handleMarkAll}
+              disabled={busyId === '__all__' || unreadCount === 0}
+              className="btn-ink-ghost text-xs disabled:opacity-40"
+            >
+              全部标记已读
+            </button>
+          </div>
         </div>
         <InkStroke />
       </div>
@@ -503,6 +513,7 @@ export function NotificationPage() {
           </section>
         </div>
       )}
+      <NotificationPreferenceDrawer open={preferencesOpen} onClose={() => setPreferencesOpen(false)} />
     </PageLayout>
   )
 }

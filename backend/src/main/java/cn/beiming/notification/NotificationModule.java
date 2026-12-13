@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -78,6 +79,19 @@ class NotificationController {
     ResponseEntity<Map<String, Object>> unreadCount(HttpServletRequest request) {
         AuthUser current = auth.requireCurrent(request);
         return ok(mapOf("unreadCount", store.unreadCount(current.userId)));
+    }
+
+    @GetMapping("/me/preferences")
+    ResponseEntity<Map<String, Object>> preferences(HttpServletRequest request) {
+        AuthUser current = auth.requireCurrent(request);
+        return ok(store.userPreferences(current.userId));
+    }
+
+    @PutMapping("/me/preferences")
+    ResponseEntity<Map<String, Object>> updatePreferences(HttpServletRequest request,
+                                                          @RequestBody(required = false) Map<String, Object> body) {
+        AuthUser current = auth.requireCurrent(request);
+        return ok(store.updateUserPreferences(current.userId, bodyOrEmpty(body)));
     }
 
     @GetMapping("/me/{notificationId}")
@@ -390,6 +404,12 @@ interface NotificationPersistence {
     void persistTemplateWrite(HttpServletRequest request, AuthUser actor, NotificationTemplateRecord template, String action, String reason, Map<String, Object> paramsSummary, Map<String, Object> beforeState, Map<String, Object> afterState, String idempotencyKey, String fingerprint, Map<String, Object> payload, int responseCode);
 
     void persistRequestLog(HttpServletRequest request, String actorUserId, int responseCode);
+
+    /** 启动时读回用户通知偏好；偏好是内存判定，不读回就全部退回默认开启。 */
+    java.util.List<NotificationPreference> loadPreferences();
+
+    /** 按 (user_id, notification_type) upsert 一条偏好。 */
+    void savePreference(String userId, String notificationType, boolean inApp);
 }
 
 class NoopNotificationPersistence implements NotificationPersistence {
@@ -439,6 +459,16 @@ class NoopNotificationPersistence implements NotificationPersistence {
     @Override
     public void persistRequestLog(HttpServletRequest request, String actorUserId, int responseCode) {
     }
+
+    @Override
+    public java.util.List<NotificationPreference> loadPreferences() {
+        return java.util.List.of();
+    }
+
+    @Override
+    public void savePreference(String userId, String notificationType, boolean inApp) {
+        // 测试用内存实现没有库，偏好只活在当前 store 里
+    }
 }
 
 class NotificationPostgresPersistence implements NotificationPersistence {
@@ -456,6 +486,7 @@ class NotificationPostgresPersistence implements NotificationPersistence {
         jdbc.update("DELETE FROM notification_recipients");
         jdbc.update("DELETE FROM notification_messages");
         jdbc.update("DELETE FROM notification_templates");
+        jdbc.update("DELETE FROM notification_preferences");
         jdbc.update("DELETE FROM app_idempotency_records WHERE scope LIKE 'notification.%'");
         jdbc.update("DELETE FROM app_audit_logs WHERE action LIKE 'NOTIFICATION_%'");
         jdbc.update("DELETE FROM app_request_logs WHERE path LIKE '/api/v1/notifications%'");
@@ -491,6 +522,30 @@ class NotificationPostgresPersistence implements NotificationPersistence {
     public void seedMessage(NotificationMessage message) {
         upsertMessage(message);
         replaceRecipients(message);
+    }
+
+    @Override
+    public java.util.List<NotificationPreference> loadPreferences() {
+        java.util.List<NotificationPreference> loaded = new java.util.ArrayList<>();
+        jdbc.query("""
+                SELECT user_id, notification_type, in_app, updated_at::text AS updated_at
+                FROM notification_preferences
+                """, (org.springframework.jdbc.core.RowCallbackHandler) result -> loaded.add(new NotificationPreference(
+                result.getString("user_id"),
+                result.getString("notification_type"),
+                result.getBoolean("in_app"),
+                result.getString("updated_at"))));
+        return loaded;
+    }
+
+    @Override
+    public void savePreference(String userId, String notificationType, boolean inApp) {
+        jdbc.update("""
+                INSERT INTO notification_preferences (user_id, notification_type, in_app, updated_at)
+                VALUES (?, ?, ?, now())
+                ON CONFLICT (user_id, notification_type)
+                DO UPDATE SET in_app = EXCLUDED.in_app, updated_at = now()
+                """, userId, notificationType, inApp);
     }
 
     @Override
@@ -1089,6 +1144,8 @@ class NotificationAuthContextProvider {
 class NotificationStore {
     private static final long IDEMPOTENCY_RETENTION_SECONDS = 24 * 60 * 60;
     private static final Set<String> TYPES = Set.of("SYSTEM", "AUDIT", "WHITELIST", "EXAM", "CONTENT", "RESOURCE", "ATTENDANCE", "COMMUNITY", "ACTIVITY", "OPS");
+    /** 输出顺序固定，前端偏好页不跟着 Set 的哈希顺序抖。 */
+    private static final List<String> TYPE_ORDER = List.of("SYSTEM", "AUDIT", "WHITELIST", "EXAM", "CONTENT", "RESOURCE", "ATTENDANCE", "COMMUNITY", "ACTIVITY", "OPS");
     private static final Set<String> RECIPIENT_STATUSES = Set.of("UNREAD", "READ", "ARCHIVED");
     private static final Set<String> DELIVERY_STATUSES = Set.of("PENDING", "DELIVERED", "FAILED", "CANCELED");
     private static final Set<String> TEMPLATE_STATUSES = Set.of("ENABLED", "DISABLED");
@@ -1099,6 +1156,9 @@ class NotificationStore {
     private final Map<String, NotificationTemplateRecord> templates = new ConcurrentHashMap<>();
     private final Map<String, String> templateIdByCode = new ConcurrentHashMap<>();
     private final Map<String, String> idsByAlias = new ConcurrentHashMap<>();
+    /** 用户偏好：userId -> (type -> inApp)。没写过的类型默认开启，不预填 10 行。 */
+    private final Map<String, Map<String, Boolean>> preferences = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, String>> preferenceUpdatedAt = new ConcurrentHashMap<>();
 
     /**
      * 从正式库读回模板与通知消息。
@@ -1116,6 +1176,12 @@ class NotificationStore {
             if (message.sourceId != null) {
                 idsByAlias.put(message.sourceModule + ':' + message.sourceId, message.notificationId);
             }
+        }
+        for (NotificationPreference preference : persistence.loadPreferences()) {
+            preferences.computeIfAbsent(preference.userId(), key -> new ConcurrentHashMap<>())
+                    .put(preference.notificationType(), preference.inApp());
+            preferenceUpdatedAt.computeIfAbsent(preference.userId(), key -> new ConcurrentHashMap<>())
+                    .put(preference.notificationType(), preference.updatedAt());
         }
     }
     private final List<NotificationAudit> audits = new ArrayList<>();
@@ -1136,6 +1202,8 @@ class NotificationStore {
         templates.clear();
         templateIdByCode.clear();
         idsByAlias.clear();
+        preferences.clear();
+        preferenceUpdatedAt.clear();
         audits.clear();
         messageIdempotency.clear();
         templateIdempotency.clear();
@@ -1193,17 +1261,67 @@ class NotificationStore {
         String id = "msg_" + UUID.randomUUID();
         List<NotificationRecipient> recipients = new ArrayList<>();
         for (String userId : unique) {
+            if (!wantsInApp(userId, type)) continue;
             // recipient_display_name_snapshot 是 NOT NULL（V*__notification 迁移写死）。这里没有
             // 登录态、也没引 auth 依赖，取不到展示名就传空串 —— 传 null 会让 INSERT 直接违约，
             // 异常还会被业务侧的 catch 吞掉，表现成「内存里有、库里没有」的假投递。
             recipients.add(new NotificationRecipient(userId, "", "UNREAD", "DELIVERED", null, now()));
         }
+        if (recipients.isEmpty()) return null;
+
         NotificationMessage message = new NotificationMessage(id, title, body, type, List.of("IN_APP"),
                 sourceModule, sourceId, "LOW", actionUrl, null, null, null, null, "system", now(), null);
         recipients.forEach(recipient -> message.recipients.put(recipient.recipientUserId, recipient));
         messages.put(id, message);
         persistence.seedMessage(message);
         return id;
+    }
+
+    /** 偏好判定：只有明确存了 false 才拦截，没写过的类型一律放行。 */
+    boolean wantsInApp(String userId, String type) {
+        Map<String, Boolean> perType = preferences.get(userId);
+        return perType == null || !Boolean.FALSE.equals(perType.get(type));
+    }
+
+    synchronized Map<String, Object> userPreferences(String userId) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        Map<String, Boolean> perType = preferences.getOrDefault(userId, Map.of());
+        Map<String, String> updatedAt = preferenceUpdatedAt.getOrDefault(userId, Map.of());
+        for (String type : TYPE_ORDER) {
+            Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("type", type);
+            row.put("inApp", !Boolean.FALSE.equals(perType.get(type)));
+            row.put("updatedAt", updatedAt.get(type));
+            rows.add(row);
+        }
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("preferences", rows);
+        payload.put("availableTypes", TYPE_ORDER);
+        return payload;
+    }
+
+    synchronized Map<String, Object> updateUserPreferences(String userId, Map<String, Object> body) {
+        Object raw = body.get("preferences");
+        if (!(raw instanceof List<?> list) || list.isEmpty()) {
+            throw ApiException.badRequest("preferences");
+        }
+        // 先全量校验，再一次性落库：中间某项非法时不能留下半套改动。
+        List<String[]> accepted = new ArrayList<>();
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> row)) throw ApiException.badRequest("preferences");
+            Object typeValue = row.get("type");
+            Object inAppValue = row.get("inApp");
+            if (!(typeValue instanceof String type) || !TYPES.contains(type)) throw ApiException.badRequest("type");
+            if (!(inAppValue instanceof Boolean inApp)) throw ApiException.badRequest("inApp");
+            accepted.add(new String[]{type, String.valueOf(inApp)});
+        }
+        for (String[] row : accepted) {
+            boolean inApp = Boolean.parseBoolean(row[1]);
+            preferences.computeIfAbsent(userId, key -> new ConcurrentHashMap<>()).put(row[0], inApp);
+            preferenceUpdatedAt.computeIfAbsent(userId, key -> new ConcurrentHashMap<>()).put(row[0], now().toString());
+            persistence.savePreference(userId, row[0], inApp);
+        }
+        return userPreferences(userId);
     }
 
     private void seedMessage(String alias, String title, String body, String type, String sourceModule, String sourceId, String createdBy, Instant expiresAt, List<NotificationRecipient> recipients) {
@@ -2405,6 +2523,9 @@ class NotificationMessage {
         this.createdAt = createdAt;
         this.expiresAt = expiresAt;
     }
+}
+
+record NotificationPreference(String userId, String notificationType, boolean inApp, String updatedAt) {
 }
 
 class NotificationRecipient {

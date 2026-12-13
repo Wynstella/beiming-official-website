@@ -353,6 +353,29 @@ PostgreSQL 是 `profile` 正式持久化验收依据。成功写接口必须经 
 
 PostgreSQL 是 `notification` 正式持久化验收依据。新增、更新、状态流转、审计、幂等或请求日志相关自动化测试必须使用 `SpringBootTest` 的 `RANDOM_PORT` 和 Testcontainers PostgreSQL，通过真实 HTTP 请求进入后端，不允许用 MockMvc 替代真实链路。成功写接口必须覆盖 `POST /admin/messages`、`POST /admin/messages` 幂等重放、`POST /admin/messages` 同键不同指纹冲突、`POST /admin/messages/from-template`、`PATCH /me/{notificationId}/read`、`PATCH /me/read-all`、`PATCH /me/{notificationId}/archive`、`POST /admin/templates`、`POST /admin/templates` 幂等重放、`POST /admin/templates` 同键不同指纹冲突、`PATCH /admin/templates/{templateId}`、`PATCH /admin/templates/{templateId}/disable` 和 `PATCH /admin/templates/{templateId}/enable`。每个成功写接口后必须使用独立 SQL 查询验证 `notification_messages`、`notification_recipients`、`notification_templates`、`app_audit_logs` 和 `app_request_logs`；带 `idempotencyKey` 的接口还必须验证 `app_idempotency_records`；测试日志必须输出 `SQL evidence`。`notification_messages`、`notification_recipients`、`notification_templates`、`app_audit_logs`、`app_idempotency_records` 和 `app_request_logs` 必须在同一事务内提交，审计失败、幂等写入失败或请求日志写入失败都必须回滚业务写入。
 
+### 通知偏好（/notifications/me/preferences）
+
+用户按通知类型开关站内消息。默认全部开启；关掉某类后，`deliver` 不再为该用户写入这条类型的收件记录，历史消息不受影响。
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/notifications/me/preferences` | 登录用户 | 返回 10 个类型的当前开关与 `availableTypes`，未设置过的类型按 `inApp=true` 返回。 |
+| PUT | `/api/v1/notifications/me/preferences` | 登录用户 | 部分更新：只提交要改的项，未提交的类型保持不变。 |
+
+请求（PUT）：
+
+```json
+{ "preferences": [ { "type": "ACTIVITY", "inApp": false } ] }
+```
+
+响应（两个方法同构）：
+
+```json
+{ "code": 0, "message": "ok", "data": { "preferences": [ { "type": "SYSTEM", "inApp": true, "updatedAt": null } ], "availableTypes": ["SYSTEM", "..."] } }
+```
+
+规则：`type` 必须是 `SYSTEM/AUDIT/WHITELIST/EXAM/CONTENT/RESOURCE/ATTENDANCE/COMMUNITY/ACTIVITY/OPS` 之一，否则 400/40001；`preferences` 为空或不是数组 400/40001；未登录 401/41001。PUT 幂等：重复提交同一值返回 200，不产生额外行。偏好只影响站内消息（`IN_APP`），不影响跨端通知模块自己的投递。持久化表 `notification_preferences`，按 `(user_id, notification_type)` 唯一，重启后读回。
+
 ## ops-image-market 模块接口
 
 `ops-image-market` 由 `ops-core` 承载，路径前缀为 `/api/v1/ops-image-market`，负责镜像 provider、镜像目录、镜像版本、安全扫描摘要、兼容配置、部署模板、拉取计划、节点缓存快照和审计。除 `GET /health` 外均要求登录；读取接口要求 `HELPER`、`ADMIN` 或 `OWNER` 且具备 `NODE_READ`；写接口要求 `ADMIN` 或 `OWNER` 且具备 `NODE_WRITE`；provider 注册、provider 高风险更新、provider 启用、provider 归档、镜像或版本阻断、高风险拉取计划创建和拉取计划审批还要求 `HIGH_RISK_APPROVE` 或 `OWNER`。所有写接口支持 `idempotencyKey`，同一操作者、同一作用域、同一请求指纹返回原结果；同键不同指纹返回 `409/49712`。

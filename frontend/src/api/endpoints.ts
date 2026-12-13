@@ -178,6 +178,7 @@ export const notification = {
   meRead: (notificationId: string) => `${V1}/notifications/me/${notificationId}/read`,
   meReadAll: () => `${V1}/notifications/me/read-all`,
   meArchive: (notificationId: string) => `${V1}/notifications/me/${notificationId}/archive`,
+  mePreferences: () => `${V1}/notifications/me/preferences`,
 } as const
 
 // ── onboarding ──

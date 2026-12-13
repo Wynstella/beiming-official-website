@@ -278,6 +278,12 @@ export const markNotificationRead = (notificationId: string) => patch<unknown>(e
 export const markAllNotificationsRead = () => patch<unknown>(ep.notification.meReadAll())
 export const archiveNotification = (notificationId: string) => patch<unknown>(ep.notification.meArchive(notificationId))
 
+export type NotificationPreference = { type: string; inApp: boolean; updatedAt: string | null }
+export type NotificationPreferencesView = { preferences: NotificationPreference[]; availableTypes: string[] }
+export const getNotificationPreferences = () => get<NotificationPreferencesView>(ep.notification.mePreferences())
+export const updateNotificationPreferences = (preferences: { type: string; inApp: boolean }[]) =>
+  put<NotificationPreferencesView>(ep.notification.mePreferences(), { preferences })
+
 // ── onboarding ──
 export const getOnboardingProgress = () => get<OnboardingProgressView>(ep.onboarding.meProgress())
 export const startOnboarding = () => post<unknown>(ep.onboarding.meStart())

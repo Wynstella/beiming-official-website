@@ -334,6 +334,59 @@ class NotificationPostgreSqlPersistenceIntegrationTest {
         System.out.println("SQL evidence: PostgreSQL notification template enable updated notification_templates and wrote app_audit_logs/app_request_logs.");
     }
 
+    @Test
+    void preferencesDefaultToAllEnabledForEveryType() throws Exception {
+        JsonNode response = exchange(HttpMethod.GET, "/api/v1/notifications/me/preferences", "user-token", requestId("pref-default"), null, 200);
+
+        assertThat(response.at("/data/availableTypes").size()).isEqualTo(10);
+        assertThat(response.at("/data/preferences").size()).isEqualTo(10);
+        response.at("/data/preferences").forEach(item -> assertThat(item.at("/inApp").asBoolean()).isTrue());
+        try (Connection connection = openConnection()) {
+            assertSingleValue(connection, "SELECT COUNT(*) FROM notification_preferences WHERE user_id = 'user'", 0L);
+        }
+        System.out.println("SQL evidence: notification preferences defaulted to all-enabled without writing rows.");
+    }
+
+    @Test
+    void disablingTypePersistsPreferenceAndSuppressesDeliveryInPostgreSql() throws Exception {
+        JsonNode updated = exchange(HttpMethod.PUT, "/api/v1/notifications/me/preferences", "user-token", requestId("pref-update"), Map.of(
+                "preferences", List.of(Map.of("type", "ACTIVITY", "inApp", false))
+        ), 200);
+
+        assertThat(updated.at("/data/preferences").findValues("type")).anySatisfy(node -> assertThat(node.asText()).isEqualTo("ACTIVITY"));
+        JsonNode activity = null;
+        for (JsonNode item : updated.at("/data/preferences")) {
+            if ("ACTIVITY".equals(item.at("/type").asText())) activity = item;
+        }
+        assertThat(activity).isNotNull();
+        assertThat(activity.at("/inApp").asBoolean()).isFalse();
+
+        String notificationId = store.deliver("Preference suppressed", "body", "ACTIVITY", "activity", "pref-flow", null, List.of("user", "another_user"));
+        assertThat(notificationId).isNotBlank();
+        String onlySuppressed = store.deliver("Preference fully suppressed", "body", "ACTIVITY", "activity", "pref-flow-2", null, List.of("user"));
+        assertThat(onlySuppressed).isNull();
+
+        try (Connection connection = openConnection()) {
+            assertSingleValue(connection, "SELECT in_app FROM notification_preferences WHERE user_id = 'user' AND notification_type = 'ACTIVITY'", Boolean.FALSE);
+            assertSingleValue(connection, "SELECT COUNT(*) FROM notification_recipients WHERE notification_id = ? AND recipient_user_id = 'user'", notificationId, 0L);
+            assertSingleValue(connection, "SELECT COUNT(*) FROM notification_recipients WHERE notification_id = ? AND recipient_user_id = 'another_user'", notificationId, 1L);
+        }
+        System.out.println("SQL evidence: notification preference disabled ACTIVITY for one user, delivery kept only the other recipient, and the preference row persisted.");
+    }
+
+    @Test
+    void unknownPreferenceTypeIsRejectedWithoutWritingRows() throws Exception {
+        JsonNode response = exchange(HttpMethod.PUT, "/api/v1/notifications/me/preferences", "user-token", requestId("pref-invalid"), Map.of(
+                "preferences", List.of(Map.of("type", "NOT_A_TYPE", "inApp", false))
+        ), 400);
+
+        assertThat(response.at("/code").asInt()).isEqualTo(40001);
+        try (Connection connection = openConnection()) {
+            assertSingleValue(connection, "SELECT COUNT(*) FROM notification_preferences", 0L);
+        }
+        System.out.println("SQL evidence: invalid notification preference type was rejected with 40001 and wrote no row.");
+    }
+
     private JsonNode createMessage(String label) throws Exception {
         return exchange(HttpMethod.POST, "/api/v1/notifications/admin/messages", "admin-token", requestId("create-" + label), messageBody(List.of("user"), unique(label), null), 201);
     }
