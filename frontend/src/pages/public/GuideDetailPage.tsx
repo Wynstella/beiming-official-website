@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useParams, useLocation } from 'react-router-dom'
 import { BackNav } from '../../components/content/BackNav'
 import { PageLayout } from '../../components/layout/PageLayout'
+import { GuideChannelsCard } from '../../components/guide/GuideChannelsCard'
 import { LoadingState } from '../../components/feedback/LoadingState'
 import { ErrorState } from '../../components/feedback/ErrorState'
 import { TimeDisplay } from '../../components/data-display/TimeDisplay'
@@ -507,6 +508,9 @@ export function GuideDetailPage() {
         </div>
         )}
       </div>
+
+      {/* 交流入口放正文最底部：读完整篇指南的人，才是真卡住了的人 */}
+      <GuideChannelsCard />
     </PageLayout>
   )
 }
