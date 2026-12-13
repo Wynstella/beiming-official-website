@@ -377,6 +377,20 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
   /** 当前步：第一个没完成的。全做完了就停在最后一步。 */
   const currentStepIndex = Math.max(0, steps.findIndex((step) => !step.done))
 
+  /**
+   * 2026-12-13：这一步到底该点哪儿。
+   * 原来行动卡不看当前步，只要没在考试就甩一个「开始考试」——
+   * 结果卡在「准入登记 待完成」的人也被推去考试，点下去当然开不出卷。
+   * 考核台是入服考核的前台，按钮必须指向当前这一步该做的事。
+   */
+  const nextAction = (() => {
+    if (!application?.applicationId) return { kind: 'apply' as const, label: '去填「入服申请」' }
+    const key = steps[currentStepIndex]?.key
+    if (key === 'registration') return { kind: 'onboarding' as const, label: '去完成准入登记' }
+    if (key === 'split' && !directionSelected) return { kind: 'onboarding' as const, label: '去选服型与方向' }
+    return { kind: 'exam' as const, label: '开始考试' }
+  })()
+
   /** 考籍条用：已走完几步 / 报考志愿。 */
   const doneStepCount = steps.filter((step) => step.done).length
   /**
@@ -858,20 +872,33 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
               <p className="text-[11px] tracking-[0.18em] text-rice-50/60">进行中的考核</p>
               <p className="mt-1.5 font-display text-lg">当前没有进行中的考试</p>
               <p className="mt-1 text-xs leading-relaxed text-rice-50/75">
-                {retakeBlocked
-                  ? '上一次考核没通过，要等管理员放行后才能重考 —— 现在点也不会发卷。'
-                  : '初筛通过后即可发卷；交卷先自动判分，需要人工复核的题目由管理员或协助者批阅。'}
+                {nextAction.kind === 'apply'
+                  ? '还没有入服申请。先填一份，方向和服型都定在那里，之后才是考试。'
+                  : nextAction.kind === 'onboarding'
+                    ? '这一步在「入服申请」里办，办完回来这里就能继续。'
+                    : retakeBlocked
+                      ? '上一次考核没通过，要等管理员放行后才能重考 —— 现在点也不会发卷。'
+                      : '初筛通过后即可发卷；交卷先自动判分，需要人工复核的题目由管理员或协助者批阅。'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => void startExam()}
-              disabled={starting || retakeBlocked}
-              title={retakeBlocked ? '这次没通过，要等管理员放行才能重考' : undefined}
-              className="shrink-0 rounded-md bg-rice-50 px-5 py-2 font-display text-sm text-indigo transition-opacity hover:opacity-90 disabled:opacity-40"
-            >
-              {starting ? '正在创建…' : '开始考试'}
-            </button>
+            {nextAction.kind === 'exam' ? (
+              <button
+                type="button"
+                onClick={() => void startExam()}
+                disabled={starting || retakeBlocked}
+                title={retakeBlocked ? '这次没通过，要等管理员放行才能重考' : undefined}
+                className="shrink-0 rounded-md bg-rice-50 px-5 py-2 font-display text-sm text-indigo transition-opacity hover:opacity-90 disabled:opacity-40"
+              >
+                {starting ? '正在创建…' : '开始考试'}
+              </button>
+            ) : (
+              <Link
+                to={nextAction.kind === 'apply' ? ROUTES.MY_WHITELIST : ROUTES.ONBOARDING}
+                className="shrink-0 rounded-md bg-rice-50 px-5 py-2 font-display text-sm text-indigo transition-opacity hover:opacity-90"
+              >
+                {nextAction.label}　→
+              </Link>
+            )}
           </div>
         )}
 
@@ -1045,15 +1072,6 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
           <p className="mt-3 rounded-md bg-cinnabar/[0.07] px-3 py-2 text-[11px] leading-relaxed text-cinnabar">
             作弊、代考、泄露题目的，本次成绩作废，并按服规处理。
           </p>
-          <div className="mt-4 flex items-center justify-between gap-3 border-t border-ink/10 pt-3">
-            <span className="text-[11px] text-text-muted">还没提交入服申请？</span>
-            <Link
-              to={ROUTES.ONBOARDING}
-              className="font-display text-xs text-indigo underline-offset-2 hover:underline"
-            >
-              去填「入服申请」→
-            </Link>
-          </div>
         </section>
 
         <section className="panel-ink p-4">

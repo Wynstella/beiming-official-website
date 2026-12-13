@@ -206,18 +206,22 @@ describe('ExamPage 双视图', () => {
     // 考核本体还在：三步引导线与开始入口不能因为独立页被砍掉
     expect(await screen.findByText('考籍登记表')).toBeTruthy()
     expect(screen.getAllByText('准入登记').length).toBeGreaterThan(0)
-    expect(screen.getByRole('button', { name: '开始考试' })).toBeTruthy()
+    // 2026-12-13：没填申请时行动卡不再甩「开始考试」，而是直接指路去申请
+    expect(screen.getByRole('link', { name: /去填「入服申请」/ })).toBeTruthy()
   })
 
-  it('没有进行中的考试时给出开始入口，缺申请就明说而不是报 400', async () => {
+  // 2026-12-13 改：行动卡跟着当前步走。缺申请时连「开始考试」都不给，
+  // 直接把人指去填申请 —— 与其让人点了吃一个 400，不如一开始就说清去哪儿。
+  it('缺入服申请时不给「开始考试」，直接指路去填申请', async () => {
     currentRole = 'USER'
-    // 进度链和「开始考试」都会各查一次申请，所以不能只 once —— 后续会被默认值填回来。
     getCurrentWhitelistApplication.mockResolvedValue(null)
     render(<MemoryRouter><ExamPage /></MemoryRouter>)
 
     expect(await screen.findByText(/当前没有进行中的考试/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '开始考试' }))
-    expect(await screen.findByText(/还没有入服申请记录/)).toBeTruthy()
+    expect(await screen.findByText(/还没有入服申请/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '开始考试' })).toBeNull()
+    expect(screen.getByRole('link', { name: /去填「入服申请」/ })).toBeTruthy()
+    // 一个请求都不该发出去
     expect(createExamSession).not.toHaveBeenCalled()
   })
 
