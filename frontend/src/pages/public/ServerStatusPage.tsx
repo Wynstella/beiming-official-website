@@ -18,6 +18,7 @@ import { useRequest } from '../../hooks/useRequest'
 import type { StatusOutage, StatusSnapshot } from '../../api/modules/public'
 import { getServerOutages, getServerSnapshots, getServerStatusOverview } from '../../api/modules/public'
 import { describeApiError } from '../../api/errorMessages'
+import { assessTrendReadiness, formatSpan } from '../../lib/uptimeTrendReadiness'
 import type { ServerStatusOverview, ServerInstanceSummary, ServerLineSummary } from '../../types/domain'
 import type { PageResult } from '../../types/api'
 
@@ -169,6 +170,12 @@ export function ServerStatusPage() {
     setShowHistory(next)
     if (next && !snapshots) runSnapshots(() => getServerSnapshots({ page: 1, pageSize: 10 }))
   }
+
+  // 90 天趋势能不能画，交给数据回答，不靠开发者记得去看一眼（2026-12-14）。
+  // 2026-12-14 实测：20 条快照全 UNKNOWN、跨度 3 分钟 —— 不够，页面如实说明，不画假图。
+  const trend = assessTrendReadiness(
+    (snapshots?.items ?? []).map((s) => ({ status: s.status, checkedAt: s.checkedAt })),
+  )
 
   const meta = STATUS_META[data?.overallStatus ?? 'UNKNOWN'] ?? STATUS_META.UNKNOWN
   const hasInstances = Boolean(data?.instances.length)
@@ -441,6 +448,16 @@ export function ServerStatusPage() {
                 )}
                 {!snapshotsLoading && !snapshotsError && snapshots && snapshots.items.length === 0 && (
                   <p className="text-xs text-text-muted">还没有留下历史快照。</p>
+                )}
+                {!snapshotsLoading && !snapshotsError && snapshots && snapshots.items.length > 0 && !trend.ready && (
+                  <p className="text-xs text-text-muted mb-2 border-l-2 border-ochre/50 pl-2">
+                    探测还在积累，暂不展示趋势：{trend.reason}
+                  </p>
+                )}
+                {!snapshotsLoading && !snapshotsError && snapshots && snapshots.items.length > 0 && trend.ready && (
+                  <p className="text-xs text-text-muted mb-2">
+                    已覆盖 {formatSpan(trend.spanDays)}、{trend.knownCount} 条有效快照，可查看趋势。
+                  </p>
                 )}
                 {!snapshotsLoading && !snapshotsError && snapshots && snapshots.items.length > 0 && (
                   <ul className="space-y-1">
