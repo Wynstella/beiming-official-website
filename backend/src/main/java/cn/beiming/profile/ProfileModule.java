@@ -561,24 +561,6 @@ class ProfileEvidenceConfig {
         return userId -> java.util.Optional.ofNullable(store.memberIdByUserId(userId));
     }
 
-    /**
-     * 按 userId 查显示名。私信、工单这类只拿到 {@code usr_xxx} 的地方用它翻人名，
-     * 免得前端去翻公开成员名录 —— 那份契约禁止下发 userId，永远对不上。
-     * 取档案快照名；没建档的账号回落到 profile 的账号视图名。
-     */
-    @Bean
-    cn.beiming.core.AccountDisplayNameLookup accountDisplayNameLookup(ProfileStore store) {
-        cn.beiming.core.AccountDisplayNameLookup impl = userId -> {
-            if (userId == null) return java.util.Optional.empty();
-            String fromProfile = store.displayNameSnapshotByUserId(userId);
-            return java.util.Optional.ofNullable(fromProfile).filter(name -> !name.isBlank());
-        };
-        // 同时装进静态持有者：dm 那侧只在运行时取，不声明 bean 参数，
-        // 否则 Spring 会在定义图上记一条 dm → profile 的边，和 profile → auth 一起成环。
-        cn.beiming.core.AccountDisplayNameHolder.install(
-                userId -> impl.displayNameOf(userId).orElse(null));
-        return impl;
-    }
 
     @Bean
     ApplicationRunner profileHydrateFromStore(ProfileStore store) {
