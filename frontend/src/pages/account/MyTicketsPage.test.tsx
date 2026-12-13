@@ -18,7 +18,8 @@ const closedTicket = {
 const page1 = { items: [waitStaffTicket, closedTicket], page: 1, pageSize: 10, total: 2 }
 
 const getMyTickets = vi.fn(async (_p?: unknown) => page1)
-const getMyTicket = vi.fn(async (_id: string) => waitStaffTicket)
+type AnyTicket = { ticketId: string; type?: string; title?: string; status?: string; createdAt?: string; lastReplyAt?: string; messages?: unknown[] }
+const getMyTicket = vi.fn(async (_id: string): Promise<AnyTicket> => waitStaffTicket)
 const createMyTicket = vi.fn(async (_body: unknown) => ({}))
 const replyMyTicket = vi.fn(async (_id: string, _body: unknown) => ({}))
 const closeMyTicket = vi.fn(async (_id: string, _body: unknown) => ({}))

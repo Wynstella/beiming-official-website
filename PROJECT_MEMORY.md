@@ -3438,3 +3438,57 @@ const directionLabel = serverType === 'MODPACK' ? '整合包服'
 
 - 后台那页现在叫「考核后台」，花蝉说的是「阅卷台」。要不要改名等他说。
 - 花蝉选的 B+A：A 的三步全可见版式现有代码本来就有，B 的「一次只做一件事」聚焦感还差一点（当前步视觉上还不够跳）。等这轮他看过实拍再调。
+
+---
+
+## 2026-12-14 档 A 小模块：版本书签 / 日程关注 / 在线地图 / 我的工单
+
+考核台闭环之后转入「接口已经在、只差一层界面」的模块补全。一天做完四个，全部走「先用真机确认接口活着，再写页面，再用真机走一遍」的路子，不靠 grep 猜。
+
+### 一、更新日志书签（A5）
+
+`GET/POST /changelog/me/bookmarks`、`/me/releases/{id}/bookmark`、`/unbookmark` 三条接口和前端封装一直在，页面零引用。补了详情页的收藏按钮 + 「我的内容」第四 tab。
+
+两个坑：
+
+- `getMyBookmarks()` 原来不带分页参数，接第四 tab 必须支持 `page/pageSize`，改成 `{ params }` 传（不是直接传对象——`get` 的第二参是 `RequestOptions`）。
+- 收藏按钮只更新 `bookmarked` 一个 state，**不重绘整页**。连点时第二下会落在旧 DOM 节点上，这是收藏按钮最容易踩的坑。
+
+### 二、日程关注（A4）
+
+`getMyWatchlist / watchEvent / unwatchEvent` 早就在 `community.ts`，日历页从没接过——「关注」这个动作在站内等于不存在。补了本月日程条目上的关注按钮（登录才显示）。同样只做局部状态更新。
+
+### 三、在线地图（A1）
+
+`/map` 是全新页面：世界切页、图层开关、marker/region 俯视平面图、服务商地址。
+
+**发现并修掉两个真问题：**
+
+1. **`pageSize > 100` 直接 400 `invalid pagination`**。我一开始给 markers 传 200，接口报错；而代码用 `Promise.allSettled` 静默降级成空数组，页面显示「共 0 个地标」——**把报错伪装成没数据**，比直接报错难查得多。改成每页 100 自己翻到底。
+2. **部分失败必须点名**。改成记录 `failedSources`，某一路挂了就在页面上写「地标没取到，下面这部分可能是空的，不代表真的没有」。
+
+另外：`GET /online-map/overview`、`/config` 是 502（走前缀裸路径掉进网关兜底转发），所以页面不用 overview，按 providers/worlds/layers/markers/regions 五个接口分别取、分别降级。
+
+### 四、我的工单（A3）
+
+后端 `GET/POST /community/me/tickets`、`GET/PATCH /me/tickets/{id}`、`POST /{id}/close` 全套都在，前端只有 list/create/detail 三个封装、**零页面引用**。补了完整页面：列表（状态筛选）+ 展开详情 + 回复 + 关闭 + 新建。
+
+照后端源码抄下的约束，别自己放宽：
+
+- 追加回复只允许 `OPEN / WAITING_STAFF / WAITING_USER`，其余 409/49015
+- `PENDING_PROFILE` 账号只能提 `ACCOUNT_ISSUE / WHITELIST_ISSUE / RESOURCE_ISSUE`，否则 409/49022
+- title 2–80 字、body 1–10000 字
+
+### 验收
+
+- 新增测试：`OnlineMapPage.test.tsx` 6 例、`MyTicketsPage.test.tsx` 7 例；版本书签 3 例、日程关注 2 例
+- 真机走通：地图页渲染出 Spawn 地标（1 圆点 + 1 区域多边形）；工单页提交 → 列表出现 → 展开 → 回复框就位
+- 提交：`cbafaae`（书签）、`094862d`（日程关注）、`eb5375e` + 地图修复、`bf792ef`（工单）
+
+### 顺带清掉的旧债
+
+工作区压着一份上一轮的考核台修复（`nextAction` 按「离得最近的阻碍」排序 + `serverType` 回落 onboarding + 15 条进服状态矩阵），一直没提交。验证 38/38 后落库为 `a19711d`。
+
+### 还缺的（见下一节方案）
+
+A2 素材详情（后端无 `/{slug}` 路由）、A6 群入口（全仓无群号配置）、B2 成员关注（`users/me/follows` 404）、B3 可用性热力条（`server-status/history`、`snapshots` 均 502）。这几项都要动后端，不属「零后端改动」。

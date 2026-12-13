@@ -83,10 +83,16 @@ interface Ticket {
   createdAt?: string
 }
 
+/**
+ * 作者名。后端 ticketView 给的是 `author(actor, false)`，displayName 可能为空，
+ * 此时只剩一长串 `usr_xxx`。直接甩出来在页面上很难看，所以退化成短标识。
+ */
 function authorName(author: TicketMessage['author']) {
   if (!author) return '某人'
   if (typeof author === 'string') return author
-  return author.displayName || author.userId || '某人'
+  if (author.displayName) return author.displayName
+  if (author.userId) return `${author.userId.slice(0, 12)}…`
+  return '某人'
 }
 
 export function MyTicketsPage() {
