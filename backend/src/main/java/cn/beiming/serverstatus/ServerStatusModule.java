@@ -1381,12 +1381,15 @@ class ServerStatusStore {
 
     private Map<String, Object> publicInstanceView(StatusSourceRecord source) {
         SnapshotRecord snapshot = latestSnapshot(source.instanceId).orElse(null);
+        // 玩家名单：SLP 的 players.sample 只有真实采集端解析后才有值。现在没有采集端，
+        // 这里给空数组 + playersSupported=false，让前端显示「采集端未接入」，而不是假装没人。
         return mapOf("instanceId", source.instanceId, "name", source.instanceName, "kind", source.instanceKind,
                 "status", snapshot == null ? "UNKNOWN" : snapshot.status, "version", snapshot == null ? null : snapshot.version,
                 "motd", snapshot == null ? null : snapshot.motd, "onlinePlayers", snapshot == null ? 0 : snapshot.onlinePlayers,
                 "maxPlayers", snapshot == null ? 0 : snapshot.maxPlayers, "latencyMs", snapshot == null ? null : snapshot.latencyMs,
                 "startedAt", string(source.startedAt), "lastSuccessfulSnapshotAt", snapshot == null ? null : string(snapshot.checkedAt),
-                "sortOrder", source.sortOrder);
+                "sortOrder", source.sortOrder,
+                "players", List.of(), "playersSupported", false);
     }
 
     private Map<String, Object> publicLineView(LineRecord line) {

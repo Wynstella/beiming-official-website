@@ -105,6 +105,21 @@ function InstanceCard({ instance }: { instance: ServerInstanceSummary }) {
           <dt className="text-text-muted">版本</dt>
           <dd className="text-text-primary">{instance.version ?? '—'}</dd>
         </div>
+        <div className="col-span-2">
+          <dt className="text-text-muted">在线名单</dt>
+          <dd className="text-text-primary">
+            {instance.playersSupported === false || !instance.players || instance.players.length === 0
+              ? <span className="text-text-muted text-[11px]">采集端未接入，暂时拿不到名单</span>
+              : (
+                <>
+                  {instance.players.slice(0, 12).map((player) => player.name).join('、')}
+                  {instance.players.length > 12 && (
+                    <span className="text-text-muted text-[11px] ml-1">仅显示部分（共 {instance.players.length} 人）</span>
+                  )}
+                </>
+              )}
+          </dd>
+        </div>
         <div>
           <dt className="text-text-muted">MOTD</dt>
           <dd className="text-text-primary truncate" title={instance.motd}>

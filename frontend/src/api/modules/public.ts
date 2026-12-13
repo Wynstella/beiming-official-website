@@ -360,6 +360,13 @@ export const getServerStatusOverview = async (): Promise<ServerStatusOverview> =
       maxPlayers: numberOrZero(instance.maxPlayers),
       latencyMs: typeof instance.latencyMs === 'number' ? instance.latencyMs : undefined,
       startedAt: textOf(instance.startedAt),
+      players: Array.isArray(instance.players)
+        ? instance.players
+            .filter((player): player is Record<string, unknown> => typeof player === 'object' && player !== null)
+            .map((player) => ({ name: String(player.name ?? ''), uuid: player.uuid == null ? undefined : String(player.uuid) }))
+            .filter((player) => player.name.length > 0)
+        : [],
+      playersSupported: instance.playersSupported === true,
     })),
     lines: objectsOf(raw.lines).map((line) => ({
       lineId: String(line.lineId ?? ''),

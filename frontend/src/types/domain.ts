@@ -65,6 +65,9 @@ export interface ServerInstanceSummary {
   maxPlayers?: number
   latencyMs?: number
   startedAt?: string
+  /** 在线玩家名单；采集端未接入时为空数组并置 playersSupported=false */
+  players?: { name: string; uuid?: string }[]
+  playersSupported?: boolean
 }
 
 /** server-status 公开线路（GET /server-status/lines） */

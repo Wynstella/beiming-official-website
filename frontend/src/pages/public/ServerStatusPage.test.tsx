@@ -146,4 +146,27 @@ describe('服务器状态', () => {
     await waitFor(() => expect(getServerSnapshots).toHaveBeenCalledWith({ page: 1, pageSize: 10 }))
     expect(await screen.findByText('还没有留下历史快照。')).toBeTruthy()
   })
+
+  it('在线名单：采集端未接入时如实说明，有名单时最多显示 12 个', async () => {
+    getServerStatusOverview.mockResolvedValueOnce(liveOverview)
+    const { unmount } = renderPage()
+    expect(await screen.findByText('采集端未接入，暂时拿不到名单')).toBeTruthy()
+    unmount()
+
+    const withPlayers = {
+      ...liveOverview,
+      instances: [
+        {
+          ...liveOverview.instances[0],
+          playersSupported: true,
+          players: Array.from({ length: 15 }, (_, index) => ({ name: `玩家${index + 1}` })),
+        },
+      ],
+    }
+    getServerStatusOverview.mockResolvedValueOnce(withPlayers)
+    renderPage()
+    expect(await screen.findByText('仅显示部分（共 15 人）')).toBeTruthy()
+    expect(screen.queryByText('玩家13')).toBeNull()
+    expect(screen.getByText(/玩家1、/)).toBeTruthy()
+  })
 })
