@@ -38,6 +38,14 @@ export const getOpsNodeVms = (nodeId: string) =>
 export const getOpsNodeMinecraft = (nodeId: string) =>
   get<PageResult<OpsMinecraftInstance>>(`/api/v1/ops-control/nodes/${nodeId}/minecraft-instances`)
 
+export const getOpsNodeFiles = (nodeId: string, params: QueryParams) =>
+  get<{ items: OpsFile[]; rootAlias: string; path: string; stale: boolean }>(
+    `/api/v1/ops-control/nodes/${nodeId}/files`, { params })
+
+export const queryOpsNodeLogs = (nodeId: string, body: Record<string, unknown>) =>
+  post<{ nodeId: string; targetType: string; targetId: string; logSummary: string[]; stale: boolean }>(
+    `/api/v1/ops-control/nodes/${nodeId}/logs/query`, body)
+
 export const getOpsNodeCapabilities = (nodeId: string) =>
   get<{ nodeId: string; nodeCapabilities: string[]; currentUserCapabilities: string[] }>(
     `/api/v1/ops-control/nodes/${nodeId}/capabilities`,
@@ -159,6 +167,17 @@ export interface OpsContainer {
   status: string
   lastSyncedAt: string
   stale: boolean
+}
+
+export interface OpsFile {
+  nodeId: string
+  rootAlias: string
+  path: string
+  name: string
+  type: string
+  sizeBytes: number | null
+  editableText: boolean
+  modifiedAt: string
 }
 
 export interface OpsVm {

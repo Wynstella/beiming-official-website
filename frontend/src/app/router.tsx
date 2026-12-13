@@ -88,10 +88,13 @@ import { OpsNodesPage } from '../pages/ops/OpsNodesPage'
 import { OpsAssetsPage } from '../pages/ops/OpsAssetsPage'
 import { OpsNodeDetailPage } from '../pages/ops/OpsNodeDetailPage'
 import { OpsTasksPage } from '../pages/ops/OpsTasksPage'
+import { OpsTaskNewPage } from '../pages/ops/OpsTaskNewPage'
 import { OpsApprovalsPage } from '../pages/ops/OpsApprovalsPage'
 import { OpsAuditLogsPage } from '../pages/ops/OpsAuditLogsPage'
 import { OpsSummaryPage } from '../pages/ops/OpsSummaryPage'
 import { OpsGatewayPage } from '../pages/ops/OpsGatewayPage'
+import { OpsFilesPage } from '../pages/ops/OpsFilesPage'
+import { OpsLogsPage } from '../pages/ops/OpsLogsPage'
 
 /**
  * 跨路由记住「上一次路径」，据此算出本次换场方向。
@@ -306,10 +309,13 @@ export function AppRouter() {
       {shell(ROUTES.OPS_ASSETS, <ProtectedRoute requiredRole="HELPER"><OpsAssetsPage /></ProtectedRoute>, direction)}
       {shell(ROUTES.OPS_NODE_DETAIL, <ProtectedRoute requiredRole="HELPER"><OpsNodeDetailPage /></ProtectedRoute>, direction)}
       {shell(ROUTES.OPS_TASKS, <ProtectedRoute requiredRole="HELPER"><OpsTasksPage /></ProtectedRoute>, direction)}
+      {shell(ROUTES.OPS_TASK_NEW, <ProtectedRoute requiredRole="HELPER"><OpsTaskNewPage /></ProtectedRoute>, direction)}
       {shell(ROUTES.OPS_APPROVALS, <ProtectedRoute requiredRole="HELPER"><OpsApprovalsPage /></ProtectedRoute>, direction)}
       {shell(ROUTES.OPS_AUDIT_LOGS, <ProtectedRoute requiredRole="HELPER"><OpsAuditLogsPage /></ProtectedRoute>, direction)}
       {shell(ROUTES.OPS_SUMMARY, <ProtectedRoute requiredRole="HELPER"><OpsSummaryPage /></ProtectedRoute>, direction)}
       {shell(ROUTES.OPS_GATEWAY, <ProtectedRoute requiredRole="HELPER"><OpsGatewayPage /></ProtectedRoute>, direction)}
+      {shell(ROUTES.OPS_FILES, <ProtectedRoute requiredRole="HELPER"><OpsFilesPage /></ProtectedRoute>, direction)}
+      {shell(ROUTES.OPS_LOGS, <ProtectedRoute requiredRole="HELPER"><OpsLogsPage /></ProtectedRoute>, direction)}
 
       {/* 兜底：任何没匹配上的地址都落在这里。
           以前没有这条，地址打错时 <Routes> 渲染 null —— 整页空白连顶栏都没有，

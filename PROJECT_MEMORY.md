@@ -3277,3 +3277,13 @@ D6 高风险操作与审批、D7 六个扩展模块控制台、D8 站内私信�
 - 测试：`src/pages/ops` 9 文件 28 例全绿；`tsc -b`、`npm run build` 通过。
 - **已知部署限制**：本地容器里 `GET /api/v1/gateway/admin/routes|upstreams` 返回 `502 / 46000 auth verification unavailable`（api-gateway 的委派式鉴权在无独立 auth 上游时不可用），页面对此显示错误态，不伪造数据。要修这条得先决定 api-gateway 在容器部署里的鉴权形态，属独立一件事。
 - 未做：节点文件浏览（`GET /nodes/{id}/files`，需 FILE_MANAGE，要 rootAlias + path 两个输入）、日志检索（`POST /nodes/{id}/logs/query`，会写审计、库里只有模拟日志，做了也是假数据）。
+
+## 2026-12-13 · D5 收尾（文件/日志）与 D6 运维写入
+
+- `/ops/files`：节点下拉 + rootAlias + path 浏览只读文件，未查询前给引导空态；`/ops/logs`：节点 + 目标 + tailLines + 事由（必填）查询，每次查询会写审计，页面明说后端当前返回模拟日志。
+- `/ops/tasks/new` 发起任务：类型按容器/MC/VM/节点/文件/日志备份分组；高风险（CONTAINER_DELETE、VM_FORCE_STOP、FILE_DELETE、NODE_TOKEN_ROTATE、BACKUP_RESTORE）必须输入确认串；提交后跳回任务列表。
+- 任务列表加「取消」：仅 PENDING_APPROVAL/QUEUED/DISPATCHED 可取消，事由必填；审批列表加「审批」：意见必填，通过/驳回都调真接口。
+- 页面统一写明：节点执行器未接入，审批通过的任务会以 `EXTERNAL_EXECUTOR_NOT_CONNECTED` 结束。
+- **容器端到端实测**：admin 发起 CONTAINER_DELETE → 201 PENDING_APPROVAL(CRITICAL) → owner 审批 200 → 任务 FAILED / EXTERNAL_EXECUTOR_NOT_CONNECTED；审计出现 OPS_APPROVAL_APPROVED 与 OPS_TASK_CREATED。
+- **权限真话**：owner 自审 CRITICAL 被拒 409/49416（自审限制生效）；admin 无 HIGH_RISK_APPROVE，审批回 403/42002。也就是说本地种子里能审 CRITICAL 的只有 owner，而 owner 不能审自己提的单——真实运维必须有第二个持该能力点的账号，这一点已记在这里，不靠前端遮掩。
+- 测试：`src/pages/ops` 12 文件 37 例全绿；`tsc -b`、`npm run build` 通过。

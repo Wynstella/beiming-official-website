@@ -87,10 +87,13 @@ export const ROUTES = {
   OPS_ASSETS: '/ops/assets',
   OPS_NODE_DETAIL: '/ops/nodes/:nodeId',
   OPS_TASKS: '/ops/tasks',
+  OPS_TASK_NEW: '/ops/tasks/new',
   OPS_APPROVALS: '/ops/approvals',
   OPS_AUDIT_LOGS: '/ops/audit-logs',
   OPS_SUMMARY: '/ops/summary',
   OPS_GATEWAY: '/ops/gateway',
+  OPS_FILES: '/ops/files',
+  OPS_LOGS: '/ops/logs',
 } as const
 
 /** 需要登录才能访问的路由前缀 */
