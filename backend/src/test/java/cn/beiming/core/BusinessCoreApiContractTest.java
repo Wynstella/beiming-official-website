@@ -212,9 +212,11 @@ class BusinessCoreApiContractTest {
         // 188 → 190：邀请码用户侧两条（GET /auth/me/invitations、
         // GET /auth/me/invitations/{invitationId}/usage-records）。
         // 190 → 191：成员名录支持按组筛选，新增公开只读 GET /api/v1/profile/groups（2026-12-05，P6）。
+        // 191 → 198：通知偏好 GET/PUT 两条（/notifications/me/preferences）+ 两步验证五条
+        // （/auth/mfa/status|setup|enable|disable 与 /auth/login/mfa，2026-12-13）。
         // 注意：本 context 只扫 core/auth/profile/notification/content/serverstatus/resource/admin，
         // 不含 exam —— 剔除考核资格端点不在这里计数，别跟着加。
-        assertThat(apiRouteMappings).isEqualTo(191);
+        assertThat(apiRouteMappings).isEqualTo(198);
         assertThat(apiRoutes).contains(
                 "/api/v1/auth/me",
                 "/api/v1/auth/me/profile",

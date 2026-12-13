@@ -3193,3 +3193,48 @@ top 仍与导航底边对齐；自测数据全部清理，`/me/articles` 只剩�
 
 **验收**：前端 10 条抽屉用例全绿、`tsc -b` 0 错、`npm run build` 通过；后端 16 条全绿；
 容器重建后 `/activities` 实测抽屉宽度 0.382、top 与导航底边对齐 73px、空态文案正常。
+
+---
+
+# 2026-12-13 · D 档开工：站点地基三件（D10 / D1 / D2 / D3）
+
+用户把体检出的缺口统一编号为 D（D1–D10），要求按序推进。本轮完成 M1 里的四件：
+假时间收口（D10）、站点发现（D1）、通知偏好（D2）、两步验证（D3）。
+
+**D10 假时间收口**
+- `ActivityModule` 缺省 startAt/endAt 改为相对当前时间（now+1h / +2h），不再固定 2026-06-01。
+- `CloudreveShare.expiresAt` 的 `2026-12-31` 默认值改为 null（真实值由 provider 解析写入）。
+- `AdminModule` 的 `NOW` 改名 `SEED_NOW` 并注明只服务 seed；`GuideModule` 四个默认时间加注释声明仅 seed/快照回退。
+- 遗留（下轮）：`GatewayModule:679 REGISTERED_AT`、`AttendanceModule NOW`、Whitelist 的旧口径。
+
+**D1 站点发现（sitemap / robots / feed + 详情页动态 meta）**
+- 新增 `cn.beiming.core.SiteEntry` + `SiteEntrySource`；各模块在**自己包里**实现并只暴露 path/title/summary/updatedAt/kind。
+- `SiteDiscoveryService` 用 `ApplicationContext` 运行时取 `SiteEntrySource`，不在构造器里注入 List ——
+  避免把「站点地图」变成新的跨模块依赖边（2026-12-05 的成环教训）。
+- `SiteDiscoveryController` 暴露根路径 `/sitemap.xml`、`/robots.txt`、`/feed.xml`；根地址取 `beiming.site.base-url`（默认 `https://beiming.games`）。
+- sitemap 只收有前台详情页的公告（其它内容类型没有路由，收了就是 404）；feed 取最近 20 条。
+- 前端 `app/useDocumentMeta.ts`：详情页运行时写 title/description/og/twitter；卸载恢复站点默认值。
+- 踩坑：新包 `cn.beiming.site` 不在 `UnifiedBackendServiceApplication` 的 scanBasePackages 里，第一次部署全是 404；补进清单后正常。
+
+**D2 通知偏好**
+- 迁移 `V43__create_notification_preferences.sql`（user_id × notification_type 唯一）。
+- `deliver()` 收件人循环里按偏好跳过；全部被跳过时返回 null 且不落任何行 —— 偏好在投递侧生效，不是只在列表侧隐藏。
+- 端点 `GET/PUT /api/v1/notifications/me/preferences`；PUT 先全量校验再落库，未知类型 400/40001，重复提交幂等。
+- 前端：消息中心「通知设置」抽屉，10 类开关，点击即存；关掉的类型文案写明「已收到的不受影响」。
+
+**D3 两步验证（TOTP）**
+- `Totp` 自实现 RFC 6238（HMAC-SHA1 / 6 位 / 30 秒 / ±1 步长），不引第三方依赖；Base32 解码同文件。
+- 迁移 `V44__create_auth_mfa.sql`；密钥、恢复码、确认时间随用户持久化，重启回读（实测重启后登录仍要求动态码）。
+- 登录两段：密码通过且已启用 → 200 返回 `{mfaRequired, mfaTicket}`（无 accessToken）；`POST /auth/login/mfa` 用动态码或恢复码换正式 token。
+- 恢复码 10 个，一次性；启用时明文返回一次，之后只保留数量。关闭需要密码 + 动态码/恢复码。
+- 未启用 MFA 的用户登录响应保持不变 —— 这是硬约束，全部既有登录测试未改一行。
+- 前端：安全页「两步验证」卡片（状态 → 密钥/otpauth → 确认 → 恢复码；已开启可关闭）；登录页识别 `mfaRequired` 切到 6 位码输入。
+
+**验收（真实容器，beiming-backend + beiming-postgres healthy）**
+- `/sitemap.xml` 实测收录 changelog / 公告 / 指南 / 活动，`/robots.txt` 带 Sitemap 行，`/feed.xml` 带 pubDate。
+- 通知偏好：GET 10 类全 true → PUT 关 ACTIVITY → GET 仍 false → 重启后回读 false → 库里 `notification_preferences` 一行。
+- TOTP：setup → enable（10 恢复码）→ 登录挑战 → 动态码换 token → 错码 401/41010 → 恢复码关闭 → 直连登录；重启后仍要求动态码。
+- 后端全量 867+ 用例、前端 376 用例、`npm run build` 全绿（本轮最终结果见提交说明）。
+
+**D 档剩余（按 plan-2026-12-13-partD.md）**：D4 个人数据导出、D5 运维只读工作台、
+D6 高风险操作与审批、D7 六个扩展模块控制台、D8 站内私信、D9 在线玩家名单（等游戏服插件）。
