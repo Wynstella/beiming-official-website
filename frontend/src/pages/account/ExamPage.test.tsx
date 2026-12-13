@@ -68,7 +68,9 @@ const getCurrentWhitelistApplication = vi.fn(async (): Promise<Record<string, un
  * 三步模型的唯一依据（2026-12-06）。默认给「登记全部完成、通用测试待参加」，
  * 各用例按需再改；这个 mock 缺了会直接抛「No export defined」，整个文件全红。
  */
-const getOnboardingProgress = vi.fn(async (): Promise<{ steps: Array<{ key: string; status: string }> }> => ({
+/** 默认进度：登记全部完成、通用测试待参加。工厂函数 —— 每个用例都拿一份新的，
+ *  否则某条用例 mockResolvedValue 覆盖过之后，mockClear() 清不掉，会漏到后面所有用例。 */
+const defaultOnboardingSteps = () => ({
   steps: [
     { key: 'ACCOUNT_READY', status: 'COMPLETED' },
     { key: 'MINECRAFT_BOUND', status: 'COMPLETED' },
@@ -79,7 +81,11 @@ const getOnboardingProgress = vi.fn(async (): Promise<{ steps: Array<{ key: stri
     { key: 'EXAM_READY', status: 'LOCKED' },
     { key: 'WHITELIST_READY', status: 'LOCKED' },
   ],
-}))
+})
+
+const getOnboardingProgress = vi.fn(async (): Promise<{ steps: Array<{ key: string; status: string }> }> =>
+  defaultOnboardingSteps(),
+)
 
 vi.mock('../../api/modules/account', () => ({
   getMyExamSessions: (params?: Record<string, unknown>) => getMyExamSessions(params),
@@ -119,7 +125,10 @@ describe('ExamPage 双视图', () => {
     getCurrentExamSession.mockResolvedValue(null)
     getCurrentWhitelistApplication.mockResolvedValue({ applicationId: 'app-1' })
     getMyExamSessions.mockResolvedValue(mySessions)
-    getOnboardingProgress.mockClear()
+    // 注意：mockClear() 只清调用记录，清不掉 mockResolvedValue。
+    // 某个用例用 mockResolvedValue 改过默认值后，不清实现就会漏给后面所有用例。
+    getOnboardingProgress.mockReset()
+    getOnboardingProgress.mockResolvedValue(defaultOnboardingSteps())
   })
 
   // 2026-12-13 真 bug：「报考方向」那一格读的是 serverType，方向字段从没被读过。
@@ -206,23 +215,44 @@ describe('ExamPage 双视图', () => {
     // 考核本体还在：三段进度与当前步大卡不能因为独立页被砍掉
     expect(await screen.findByText(/当前办理/)).toBeTruthy()
     expect(screen.getAllByText('准入登记').length).toBeGreaterThan(0)
-    // 2026-12-13：没填申请时行动卡不再甩「开始考试」，而是直接指路去申请
-    expect(screen.getByRole('link', { name: /去填「入服申请」/ })).toBeTruthy()
+    // 停在第 2 步（通用测试待参加）：这一步不需要入服申请，直接给开考入口
+    expect(screen.getByRole('button', { name: '开始考试' })).toBeTruthy()
   })
 
-  // 2026-12-13 改：行动卡跟着当前步走。缺申请时连「开始考试」都不给，
-  // 直接把人指去填申请 —— 与其让人点了吃一个 400，不如一开始就说清去哪儿。
-  it('缺入服申请时不给「开始考试」，直接指路去填申请', async () => {
+  // 2026-12-13 真 bug：通用卷开考被 applicationId 卡死。花蝉的原话是
+  // 「开始考试……不需要有入服申请」，可后端 createSession 一上来就强制要求，
+  // 于是没有申请的玩家连通用测试都开不了 —— 考核台只能显示一个开不出卷的按钮。
+  it('通用测试不需要入服申请：没有申请也给「开始考试」', async () => {
     currentRole = 'USER'
     getCurrentWhitelistApplication.mockResolvedValue(null)
     render(<MemoryRouter><ExamPage /></MemoryRouter>)
 
-    expect(await screen.findByText(/先填一份入服申请/)).toBeTruthy()
+    expect(await screen.findByRole('button', { name: '开始考试' })).toBeTruthy()
+    // 不该再出现「先填申请」这种把通用测试挡在门外的话
+    expect(screen.queryByText(/先填一份入服申请/)).toBeNull()
+  })
+
+  // 对照：停在第 1 步（登记没做完）时，申请还不存在，就该先指路去填
+  it('停在第 1 步且没有申请：指路去填申请，不给开考', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue(null)
+    getOnboardingProgress.mockResolvedValue({
+      steps: [
+        { key: 'ACCOUNT_READY', status: 'COMPLETED' },
+        { key: 'MINECRAFT_BOUND', status: 'BLOCKED' },
+        { key: 'PROFILE_CONFIRMED', status: 'LOCKED' },
+        { key: 'RULES_CONFIRMED', status: 'LOCKED' },
+        { key: 'GENERAL_EXAM_PASSED', status: 'LOCKED' },
+        { key: 'DIRECTION_SELECTED', status: 'LOCKED' },
+        { key: 'EXAM_READY', status: 'LOCKED' },
+        { key: 'WHITELIST_READY', status: 'LOCKED' },
+      ],
+    })
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+
     expect(await screen.findByText(/先填一份入服申请/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: '开始考试' })).toBeNull()
     expect(screen.getByRole('link', { name: /去填「入服申请」/ })).toBeTruthy()
-    // 一个请求都不该发出去
-    expect(createExamSession).not.toHaveBeenCalled()
   })
 
   it('有进行中的考试时继续答题，选完选项提交会调 submitExam', async () => {

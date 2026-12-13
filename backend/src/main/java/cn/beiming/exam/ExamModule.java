@@ -862,10 +862,23 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
      */
     synchronized MutationResult createSession(ExamUser user, Map<String, Object> body, HttpServletRequest request, String origin) {
         validateIdempotencyKey(body);
-        String applicationId = validateRequiredString(body, "applicationId", 1, 120);
+        // 2026-12-13：通用卷是「注册后第一件事」，不该被入服申请卡住（花蝉 2026-11-27 定：
+        // 「开始考试……不需要有入服申请」）。此前这里对 applicationId 做 validateRequiredString，
+        // 没有申请的玩家连通用测试都开不了 —— 前端只能显示一张开不出卷的按钮。
+        // 方向卷仍然必须有申请：卷子要按申请里的方向与服型挑。
+        String rawStageEarly = string(body.get("stage"));
+        boolean generalRequest = "GENERAL".equalsIgnoreCase(rawStageEarly);
+        String applicationId = nullableText(body.get("applicationId"));
+        boolean hasApplication = applicationId != null && !applicationId.isBlank();
+        if (!generalRequest && !hasApplication) {
+            throw new ExamException(400, 40001, "invalid applicationId");
+        }
         IdempotencyRecord replay = replay(user.userId(), "CREATE_SESSION", body);
         if (replay != null) return new MutationResult(false, replay.value());
-        Handoff handoff = handoff(user, applicationId, request);
+        // 通用卷不看方向（两服共用一套题），没有申请时给一份不绑定申请的 handoff。
+        Handoff handoff = generalRequest && !hasApplication
+                ? new Handoff(null, user.userId(), "GENERAL", null)
+                : handoff(user, applicationId, request);
         if ("ACTIVE".equals(user.profileStatus()) || "INACTIVE".equals(user.profileStatus())) {
             throw new ExamException(409, 43911, "member profile exists");
         }
@@ -875,7 +888,7 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
         String currentId = currentByUser.get(user.userId());
         if (currentId != null) {
             ExamSessionRecord current = sessions.get(currentId);
-            if (current != null && applicationId.equals(current.applicationId) && !ended(current.status)) {
+            if (current != null && hasApplication && applicationId.equals(current.applicationId) && !ended(current.status)) {
                 Map<String, Object> view = sessionView(current, false);
                 remember(user.userId(), "CREATE_SESSION", body, view);
                 return new MutationResult(false, view);
@@ -884,8 +897,8 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
         // 两轮制：GENERAL = 注册后所有人先考的通用守则卷（不看方向，两服共用同一套题）；
         // DIRECTION = 选完方向后的方向卷，只有生电要考。缺省 DIRECTION，兼容老客户端与老用例。
         // 闸门只对「显式声明了 stage」的请求生效：老客户端不带这个字段，行为保持原样。
-        String rawStage = string(body.get("stage"));
-        String stage = "GENERAL".equalsIgnoreCase(rawStage) ? "GENERAL" : "DIRECTION";
+        String rawStage = rawStageEarly;
+        String stage = generalRequest ? "GENERAL" : "DIRECTION";
         boolean gated = rawStage != null && !rawStage.isBlank();
         // 没过的人不能自己重考，必须管理员放行（PATCH .../allow-retake）——
         // 只针对方向卷：通用卷全客观、系统自动判分，没过可以直接再来一次。

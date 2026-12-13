@@ -417,8 +417,10 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
   })()
 
   const nextAction = (() => {
-    if (!application?.applicationId) return { kind: 'apply' as const, label: '去填「入服申请」' }
     const key = steps[currentStepIndex]?.key
+    // 通用测试是注册后的第一件事，跟入服申请无关 —— 先判它，别被「没有申请」挡在门外。
+    if (key === 'general') return { kind: 'exam' as const, label: '开始考试' }
+    if (!application?.applicationId) return { kind: 'apply' as const, label: '去填「入服申请」' }
     if (key === 'registration') return { kind: 'onboarding' as const, label: '去完成准入登记' }
     if (key === 'split' && !directionSelected) return { kind: 'onboarding' as const, label: '去选服型与方向' }
     return { kind: 'exam' as const, label: '开始考试' }
@@ -485,20 +487,22 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
     setExamError('')
     setExamNotice('')
     try {
-      // 创建会话必须带 applicationId（onboarding 正式交接），否则后端 400/40001。
-      const application = (await getCurrentWhitelistApplication()) as { applicationId?: string } | null
-      if (!application?.applicationId) {
-        setExamError('还没有入服申请记录。先在「入服申请」页提交申请，再回来开始考核。')
-        return
-      }
       // 两轮制：通用守则卷先考（所有人），过了才轮到方向卷。后端对显式传 stage 的请求强校验顺序，
       // 所以这里必须按 onboarding 的真实进度选轮次，不能一律按方向出卷。
       const onboarding = (await getOnboardingProgress()) as { steps?: Array<{ key?: string; status?: string }> } | null
       const generalDone = (onboarding?.steps ?? [])
         .some((step) => step.key === 'GENERAL_EXAM_PASSED' && step.status === 'COMPLETED')
+      const stage = generalDone ? 'DIRECTION' : 'GENERAL'
+      // 2026-12-13：通用卷不要求入服申请（花蝉 2026-11-27：「开始考试……不需要有入服申请」）。
+      // 只有方向卷要 —— 卷子按申请里的方向与服型挑。
+      const application = (await getCurrentWhitelistApplication()) as { applicationId?: string } | null
+      if (stage === 'DIRECTION' && !application?.applicationId) {
+        setExamError('方向考核需要在入服申请里选定服型与方向。先去填一下申请，再回来考。')
+        return
+      }
       const created = (await createExamSession({
-        applicationId: application.applicationId,
-        stage: generalDone ? 'DIRECTION' : 'GENERAL',
+        ...(application?.applicationId ? { applicationId: application.applicationId } : {}),
+        stage,
         idempotencyKey: newIdempotencyKey(),
       })) as ExamSessionView
       setCurrentSession(created)
@@ -836,7 +840,9 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
                     ? '在「入服申请」那边办，办完回来这里会自动接着走。'
                     : retakeBlocked
                       ? '上一次没通过，需要管理员放行；现在点也不会发卷。'
-                      : '交卷先自动判分，需要人工复核的题由评审批阅。'}
+                      : steps[currentStepIndex]?.key === 'general'
+                        ? '客观题，交卷即时判分。不用等入服申请，现在就能考。'
+                        : '交卷先自动判分，需要人工复核的题由评审批阅。'}
               </p>
             </div>
             {nextAction.kind === 'exam' ? (

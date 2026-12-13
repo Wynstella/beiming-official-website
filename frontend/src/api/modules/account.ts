@@ -313,7 +313,12 @@ export const getCurrentExamSession = () => get<unknown>(ep.exam.meCurrentSession
  * 创建考试会话。文档要求 `applicationId` + `idempotencyKey`（8-80 字符）：
  * 之前这里不带 body，真发起必然 400/40001，所以「开始考试」一直没接上。
  */
-export const createExamSession = (body: { applicationId: string; stage?: 'GENERAL' | 'DIRECTION'; idempotencyKey: string }) =>
+/**
+ * 开一场考核。
+ * applicationId 自 2026-12-13 起可选：通用卷是注册后第一件事，玩家还没有入服申请
+ * （花蝉 2026-11-27：「开始考试……不需要有入服申请」）。方向卷仍然必须带。
+ */
+export const createExamSession = (body: { applicationId?: string; stage?: 'GENERAL' | 'DIRECTION'; idempotencyKey: string }) =>
   post<unknown>(ep.exam.meSessions(), body)
 export const getExamPaper = (sessionId: string) => get<unknown>(ep.exam.meSessionPaper(sessionId))
 export const saveExamAnswers = (sessionId: string, body: unknown) => put<unknown>(ep.exam.meSessionAnswers(sessionId), body)
