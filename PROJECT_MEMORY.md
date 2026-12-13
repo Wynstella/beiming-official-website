@@ -3287,3 +3287,10 @@ D6 高风险操作与审批、D7 六个扩展模块控制台、D8 站内私信�
 - **容器端到端实测**：admin 发起 CONTAINER_DELETE → 201 PENDING_APPROVAL(CRITICAL) → owner 审批 200 → 任务 FAILED / EXTERNAL_EXECUTOR_NOT_CONNECTED；审计出现 OPS_APPROVAL_APPROVED 与 OPS_TASK_CREATED。
 - **权限真话**：owner 自审 CRITICAL 被拒 409/49416（自审限制生效）；admin 无 HIGH_RISK_APPROVE，审批回 403/42002。也就是说本地种子里能审 CRITICAL 的只有 owner，而 owner 不能审自己提的单——真实运维必须有第二个持该能力点的账号，这一点已记在这里，不靠前端遮掩。
 - 测试：`src/pages/ops` 12 文件 37 例全绿；`tsc -b`、`npm run build` 通过。
+
+## 2026-12-13 · D7 六个扩展模块控制台（骨架）
+
+- `/ops/extensions` 六张卡：Cloudreve 同步 / 备份恢复 / 告警 / 插件集成 / 跨端通知 / 镜像市场。每卡并行取 `/health` 与模块自己的 summary（部分模块是 `/ops/summary`，插件类在 `/admin/ops/summary`），显示状态、版本、存储模式、数字计数与缺口数；单卡失败只在该卡显示原因，不影响其他卡。
+- `/ops/extensions/:module` 通用列表页：配置在 `pages/ops/extensions/registry.ts`（key/name/base/summaryPath/listPath），列由数据第一行派生，详情抽屉原样展示全部 key-value。**不猜字段名**——六个模块命名各不相同（provider/policy/rule/route/image），强行归一就会编。
+- **硬阻塞（未解决，页面已写明）**：六个模块的业务端点对主后端签发的会话一律 401 `bad token`，因为它们各自带独立鉴权桩（TEST_STUB），只在 health 上公开。要让列表真正可用，必须把六模块的 auth adapter 改成委托 `core.AuthSessionResolver`。这属于横切改造六个稳定模块，需按 AGENTS 先把六个模块的鉴权章节补进 API 文档、再写红测试、再逐模块实现——单独立项，不在 D7 里偷偷改。
+- 测试：扩展页 2 文件 5 例；`src/pages/ops` 合计 14 文件 42 例全绿；`tsc -b --force` 与 `npm run build` 通过。

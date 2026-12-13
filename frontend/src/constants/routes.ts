@@ -94,6 +94,8 @@ export const ROUTES = {
   OPS_GATEWAY: '/ops/gateway',
   OPS_FILES: '/ops/files',
   OPS_LOGS: '/ops/logs',
+  OPS_EXTENSIONS: '/ops/extensions',
+  OPS_EXTENSION_DETAIL: '/ops/extensions/:module',
 } as const
 
 /** 需要登录才能访问的路由前缀 */
