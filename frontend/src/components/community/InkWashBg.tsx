@@ -45,15 +45,15 @@ export function InkWashBg({ strength = 'page' }: { strength?: 'page' | 'stage' }
 
       {/* 浓墨晕染 blob */}
       <div
-        className={`ink-blob w-[44rem] h-[44rem] -top-24 -left-24 ${stage ? 'bg-indigo/40' : 'bg-indigo/20'}`}
+        className={`ink-blob w-[44rem] h-[44rem] -top-24 -left-24 ${stage ? 'ink-blob-stage bg-indigo/40' : 'bg-indigo/20'}`}
         style={{ animationDelay: '0s' }}
       />
       <div
-        className={`ink-blob w-[36rem] h-[36rem] top-[25%] -right-24 ${stage ? 'bg-ochre/28' : 'bg-ochre/15'}`}
+        className={`ink-blob w-[36rem] h-[36rem] top-[25%] -right-24 ${stage ? 'ink-blob-stage bg-ochre/28' : 'bg-ochre/15'}`}
         style={{ animationDelay: '-7s' }}
       />
       <div
-        className={`ink-blob w-[52rem] h-[52rem] -bottom-32 left-[15%] ${stage ? 'bg-ink-600/26' : 'bg-ink-600/10'}`}
+        className={`ink-blob w-[52rem] h-[52rem] -bottom-32 left-[15%] ${stage ? 'ink-blob-stage bg-ink-600/26' : 'bg-ink-600/10'}`}
         style={{ animationDelay: '-14s' }}
       />
 

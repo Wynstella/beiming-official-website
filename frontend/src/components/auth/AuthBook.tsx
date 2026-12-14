@@ -242,8 +242,6 @@ export function AuthBook({ open, page, onClose, onSwitchToPage }: AuthBookProps)
     const lobes = plumes.flatMap((p, i) =>
       p.lobes.map((lobe, j) => ({ lobe, key: `${i}-${j}` })),
     )
-    const lastDelay = Math.max(...lobes.map((x) => x.lobe.delay))
-    const span = Math.max(1, INK_IN_MS - lastDelay)
     const t0 = performance.now()
 
     const seep = () => {
@@ -252,10 +250,23 @@ export function AuthBook({ open, page, onClose, onSwitchToPage }: AuthBookProps)
       lobes.forEach(({ lobe, key }) => {
         const el = lobeEls.current[key]
         if (!el) return
+        // 每个核按「自己还剩多少时间」算进度，全部在 INK_IN_MS 这一刻同时收尾。
+        // 2026-12-14 修正：原来 span 是全局的 INK_IN_MS - lastDelay，主核（delay 0）
+        // 240ms 就铺满并静止，却要干等最晚的核到 420ms —— 实测主核停在峰值不动 267ms，
+        // 用户感知就是「卡一下再猛散」。现在每核 span = INK_IN_MS - 自己的 delay，
+        // 整体再无空转，渗开全程都在动。
+        const span = Math.max(1, INK_IN_MS - lobe.delay)
         const t = Math.min(1, Math.max(0, (now - lobe.delay) / span))
         if (t < 1) done = false
-        // 先慢后快：t² —— 墨刚触纸只洇开一小圈，后半程才铺满
-        const eased = t * t
+        // 慢-快-慢：墨刚触纸先落下一个小浓点（不是从零长），中段铺开最快，
+        // 快到边界时被纸纤维拦住再收住（末尾慢）。
+        // 2026-12-14 修正两处：
+        //  ① 原来用 t²，末端斜率 2（最快），下一段吸收起手斜率 0 —— 接缝是尖点。
+        //     改 smoothstep，两端斜率都为 0，与吸收段严丝合缝。
+        //  ② 纯 smoothstep 的前 100ms 几乎不走字，点击后出现明显空白段
+        //     （实测 18~130ms 共 12 帧零变化）。给 12% 的起手底数，
+        //     墨触纸先落一滴可见的小核，再往外渗。
+        const eased = 0.12 + 0.88 * (t * t * (3 - 2 * t))
         const sx = lobe.cover * eased
         // 长短轴不同 + 一路微微转：扩散不是一个正圆等比放大
         const sy = sx * lobe.squash
@@ -279,7 +290,12 @@ export function AuthBook({ open, page, onClose, onSwitchToPage }: AuthBookProps)
       const t1 = performance.now()
       const absorb = () => {
         const u = Math.min(1, (performance.now() - t1) / INK_OUT_MS)
-        const eased = 1 - Math.pow(1 - u, 3)
+        // 平滑起手：原来 1-(1-u)³ 在 u=0 时斜率是 3（一上来就最快），
+        // 而渗开用的 t² 在 t=1 时斜率是 2（末端也最快）—— 两段在换页点
+        // 速度从「正向最大」直接翻成「反向最大」，中间是个尖角，
+        // 视觉上就是「膨到最快那一下猛地一缩」。改成 smoothstep（两端斜率都是 0）
+        // 后接缝处速度归零，进去出来都顺。
+        const eased = u * u * (3 - 2 * u)
         lobes.forEach(({ lobe, key }) => {
           const el = lobeEls.current[key]
           if (!el) return

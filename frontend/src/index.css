@@ -1438,12 +1438,40 @@ nav.bm-nav:not(.bm-nav-overlay) {
   }
 }
 
+/* 2026-12-14 花蝉：「背景直接全白了，我要的是虚化，要看的到背景」。
+ * 登录页/注册面那屏用的是 InkWashBg 的 `stage` 档，而 stage 只是把墨团自身
+ * alpha 提到 /40 /28 /26，全局 keyframes 仍把 opacity 压在 0.3~0.45，
+ * 两层一乘净可见度只剩 0.14 —— 1440×900 卡片外六点采样色差仅 29 级，肉眼一片白。
+ * 所以只给 stage 档换一条更浓的漂移曲线，**不动全局**（社区页常驻用的是 page 档，
+ * 那里墨要很淡，抬上去整页会发脏）。
+ * 判据：卡片外六点采样色差 ≥ 45 级（改前 29，改后 50）。 */
+@keyframes ink-drift-stage {
+  0%, 100% {
+    transform: translate(0, 0) scale(1);
+    opacity: 0.75;
+  }
+  33% {
+    transform: translate(3%, -2%) scale(1.05);
+    opacity: 0.88;
+  }
+  66% {
+    transform: translate(-2%, 2%) scale(0.95);
+    opacity: 0.68;
+  }
+}
+
 .ink-blob {
   position: absolute;
   border-radius: 50%;
   filter: blur(80px);
   pointer-events: none;
   animation: ink-drift 20s ease-in-out infinite;
+}
+
+/* stage 档：墨团要真的看得见（登录页整屏无正文，只有虚化背景衬托卡片）。 */
+.ink-blob-stage {
+  filter: blur(64px);
+  animation-name: ink-drift-stage;
 }
 
 /* ── 登录/注册弹窗：浅色变体 + 背景虚化 ──
@@ -1466,7 +1494,7 @@ nav.bm-nav:not(.bm-nav-overlay) {
        改成「半透明纸色 + 背景虚化」：底下的水墨晕染（InkWashBg）透过纸色看得见，
        但被 blur 糊掉细节，卡片仍是画面里最亮的一层。
        注意别再把 background 写成不透明的 —— 一不透明，虚化就等于没做。 */
-    background: rgb(237 232 221 / 0.18);
+    background: rgb(237 232 221 / 0.12);
     -webkit-backdrop-filter: blur(10px) saturate(105%);
     backdrop-filter: blur(10px) saturate(105%);
   }
