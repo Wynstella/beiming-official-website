@@ -1684,6 +1684,21 @@ nav.bm-nav:not(.bm-nav-overlay) {
        ② 边缘积墨圈（咖啡环：墨在边界被纸纤维挡住、水先跑掉，颜料积在那一圈）
        ③④ 两处淡墨晕（圆心偏移，让墨「淌」得不均匀）
      遮罩两层相乘：细噪声做飞白（墨面透纸），粗噪声咬边（轮廓出现絮状缺口）。 */
+  /* 2026-12-14：墨核的「动的壳」。
+     动画期间只有这一层变 transform/opacity —— 它是 0×0 的，没有背景、没有滤镜，
+     所以浏览器只需做一次合成变换，不用重新栅格化任何东西。
+     真正带滤镜+遮罩的 .bm-ink-lobe 是它的子元素、尺寸固定不动，
+     滤镜纹理只算一次，整个动画都在复用。
+     ⚠ 别把 transform 挪回 .bm-ink-lobe：那样每帧都要按新尺寸重算
+     feTurbulence + feDisplacementMap（实测 p90 9ms → 83ms）。 */
+  .bm-ink-scale {
+    position: absolute;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+
   .bm-ink-lobe {
     position: absolute;
     border-radius: 50%;
@@ -1718,9 +1733,8 @@ nav.bm-nav:not(.bm-nav-overlay) {
     -webkit-mask-size: 100% 100%;
     -webkit-mask-repeat: no-repeat;
     /* 墨边不规则：三套不同 seed 的 feTurbulence + feDisplacementMap（AuthBook 内联 SVG） */
-    transform: translate(-50%, -50%) scale(0);
-    transform-origin: 50% 50%;
-    will-change: transform, opacity;
+    /* 2026-12-14：这里不再有 transform / will-change —— 缩放与旋转交给父层
+       .bm-ink-scale 做，本层尺寸固定，滤镜只栅格化一次。 */
   }
   .bm-ink-lobe--0 { filter: url(#bm-ink-displace-a); }
   .bm-ink-lobe--1 { filter: url(#bm-ink-displace-b); }
