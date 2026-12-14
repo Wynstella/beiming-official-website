@@ -71,6 +71,8 @@ interface ExamPaper {
   timeLimitMinutes?: number
   passScore?: number
   reviewDirection?: string
+  /** 这张卷实际考什么方向（后端算好）：通用卷恒为 GENERAL，方向卷才是意向方向。 */
+  paperDirection?: string
   startedAt?: string
   expiresAt?: string
   status?: string
@@ -307,7 +309,7 @@ export function ExamTakePage() {
           <div className="min-w-0">
             <p className="text-[10px] tracking-[0.2em] text-text-muted">考试作答</p>
             <p className="truncate font-display text-sm text-indigo">
-              {DIRECTION_LABEL[data?.reviewDirection ?? ''] ?? data?.reviewDirection ?? '考核'}
+              {DIRECTION_LABEL[data?.paperDirection ?? data?.reviewDirection ?? ''] ?? data?.paperDirection ?? data?.reviewDirection ?? '考核'}
             </p>
           </div>
 
@@ -492,7 +494,9 @@ export function ExamTakePage() {
           <InkStroke />
           <p className="mt-3 text-[11px] leading-relaxed text-text-muted">
             选项改动会自动存草稿。交卷后客观题立刻判分，简答题由阅卷人批阅。
-            {clockLeft != null && clockLeft <= 300 && ' 剩余不足 5 分钟，注意时间。'}
+            {clockLeft != null && clockLeft <= 300 && clockLeft > 0 && ' 剩余不足 5 分钟，注意时间。'}
+            {/* 归零后后端会拒收（43927），这里把话说清楚，别让人以为是页面卡住 */}
+            {clockLeft != null && clockLeft <= 0 && ' 考试时间已到，答卷不能再提交，请找管理员重新发卷。'}
           </p>
         </div>
       </main>

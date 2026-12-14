@@ -223,6 +223,17 @@ export const exam = {
   adminRevokeQualification: (sessionId: string) => `${V1}/exams/admin/sessions/${sessionId}/revoke-qualification`,
 } as const
 
+// ── reviewer（阅卷人申请；联调时手写路径漏 /api/v1 会打到前端兜底返回 index.html，看着像 HTTP 200 成功）──
+export const reviewer = {
+  meEligibility: () => `${V1}/reviewers/me/eligibility`,
+  meApplication: () => `${V1}/reviewers/me/application`,
+  meWithdraw: () => `${V1}/reviewers/me/application/withdraw`,
+  adminApplications: () => `${V1}/reviewers/admin/applications`,
+  adminReview: (applicationId: string) => `${V1}/reviewers/admin/applications/${applicationId}/review`,
+  adminGrant: (applicationId: string) => `${V1}/reviewers/admin/applications/${applicationId}/grant`,
+  adminRevoke: (applicationId: string) => `${V1}/reviewers/admin/applications/${applicationId}/revoke`,
+} as const
+
 // ── whitelist ──
 export const whitelist = {
   meApplications: () => `${V1}/whitelist/me/applications`,

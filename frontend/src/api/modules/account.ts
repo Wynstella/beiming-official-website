@@ -364,16 +364,19 @@ export interface ReviewerApplication {
   reviewerDisplayName?: string | null
 }
 
+// 阅卷人路径统一走 ep.reviewer，别在这里手写 '/reviewers/…'：
+// 手写会漏掉 /api/v1 前缀，请求打到静态资源兜底，返回 index.html 的 200 —— 前端只看到
+// 「服务器返回异常响应（HTTP 200）」，看不出是路由写错了。
 export const getReviewerEligibility = () =>
-  get<ReviewerEligibility>('/reviewers/me/eligibility')
+  get<ReviewerEligibility>(ep.reviewer.meEligibility())
 export const getMyReviewerApplication = () =>
   get<{ application: ReviewerApplication | null; eligibility: ReviewerEligibility }>(
-    '/reviewers/me/application',
+    ep.reviewer.meApplication(),
   )
 export const submitReviewerApplication = (body: { motivation: string; weeklyHours?: number }) =>
-  post<ReviewerApplication>('/reviewers/me/application', body)
+  post<ReviewerApplication>(ep.reviewer.meApplication(), body)
 export const withdrawReviewerApplication = () =>
-  patch<ReviewerApplication>('/reviewers/me/application/withdraw', {})
+  patch<ReviewerApplication>(ep.reviewer.meWithdraw(), {})
 
 
 // ── whitelist ──
