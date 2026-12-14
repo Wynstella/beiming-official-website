@@ -814,6 +814,14 @@ PostgreSQL 是 `server-status` 正式持久化验收依据。成功写接口必�
 
 PostgreSQL 是 `resource` 正式持久化验收依据。成功写接口必须经 `SpringBootTest` 的 `RANDOM_PORT` 通过真实 HTTP 请求进入后端，覆盖请求接收、认证上下文解析、业务校验、内存响应模型更新、PostgreSQL 写入和响应返回。每个成功写接口必须用独立 SQL 查询验证 `resource_items`、`resource_versions`、`resource_categories`、`resource_download_entries` 或 `resource_download_records` 对应业务表，以及 `app_audit_logs` 和 `app_request_logs`；带 `idempotencyKey` 的接口还必须验证 `app_idempotency_records`。业务表写入、审计、幂等记录和请求日志必须在同一事务内提交，审计、幂等或请求日志写入失败必须阻断对应写操作，并在测试日志输出 `SQL evidence`。H2 只保留为旧 request database flow evidence，不作为 `resource` 正式持久化验收依据。
 
+**持久化回读的列集不变量（必须遵守）**：`resource` 的写路径是 `replaceRows`（DELETE 全表 + 重插），而重插的值来自内存 Map。因此 `ResourcePersistence.loadAll()` 的 SELECT 列集 **必须覆盖 `insertItem` / `insertCategory` / `insertVersion` / `insertDownloadEntry` 写入的全部业务列**。少读一列，该列就会在下一次任何业务写时被静默洗成 `null`——不报错、不返回 500，只是数据丢失；且洗成 `null` 后再也恢复不了，只能手工 UPDATE 库。
+
+这条不是理论风险：2026-12-14 曾漏读 `resource_items` 的 7 列（`maintainer_snapshot`、`submitted_at`、`reviewed_at`、`published_at`、`visible_from`、`visible_until`、`deleted_at`），后果是 `isPublicVisible()` 的两个可见窗口判断因值为 `null` 而短路，**设了「未来可见」和「已过期」的资源照常出现在公开列表里**（用户可见的泄漏），同时 `publishedAt` 全为 `null` 使公开列表排序退化成 id 顺序。`resource_categories.archived_at` 与 `resource_download_entries` 的 `last_checked_at` / `expires_at` 属同一类缺口，已一并补齐。
+
+验收口径：**不能靠「写 → 读」**（不重启时内存里是对的，测试会假绿）。必须断言 `loadAll()` 读回的字段集包含上述全部列（`containsKey` 而非「非空」——部分列当前在内存里没有写入点、值恒为 `null`，但漏读它们会埋下同一个坑），并对内存里确有值的列断言原样读回；再加一条行为断言：可见窗口外的资源在一次全表重写 + `bootstrap()` 重启读回之后，仍然不得出现在公开列表。回归测试见 `ResourceReloadColumnCoverageIntegrationTest`。
+
+`row_to_json()` 拼出的 `timestamptz` 是 `+00:00` 形式，而其余时间列走 `Instant` 输出 `Z`；内存里只允许存在一种时间格式，读回时必须统一归一（`normalizeIso`）。
+
 ## admin 模块接口
 
 `admin` 由 `business-core` 承载，路径前缀为 `/api/v1/admin`，负责后台聚合入口、模块索引、待办队列、指标聚合、审计索引、运营配置、布局配置和后台运维摘要。`admin` 不吞掉业务模块职责，不代理业务模块写操作，不提供 `/api/v1/admin/users`、`/api/v1/admin/resources`、文件管理、终端、容器、节点注册或真实服务器操作接口。后台聚合读取接口要求 `HELPER`、`ADMIN` 或 `OWNER`；审计、配置和运维摘要接口要求 `ADMIN` 或 `OWNER`；高影响配置读取或写入只允许 `OWNER`。`admin` 只能使用认证上下文和现有聚合快照，不得直接读取 auth、profile、notification、content、server-status、resource、ops-control 或节点守护进程业务表。JDBC 可用时 PostgreSQL 是 `admin` 自有数据的权威来源，`admin_settings`、`admin_layouts`、`admin_module_indexes`、`admin_todo_indexes`、`admin_metric_snapshots`、`admin_audit_indexes` 和 `admin_setting_change_records` 保存后台配置、布局、索引和快照；这些索引和快照不等于源模块主数据。

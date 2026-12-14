@@ -217,7 +217,8 @@ class ResourcePostgresPersistence implements ResourcePersistence {
     public ResourceSnapshot loadAll() {
         java.util.List<Map<String, Object>> loadedCategories = new java.util.ArrayList<>();
         jdbc.query("""
-                SELECT category_id, name, slug, description, icon, sort_order, enabled, archived, created_at, updated_at
+                SELECT category_id, name, slug, description, icon, sort_order, enabled, archived,
+                       created_at, updated_at, archived_at
                 FROM resource_categories ORDER BY sort_order
                 """, (org.springframework.jdbc.core.RowCallbackHandler) result -> {
             Map<String, Object> row = new java.util.LinkedHashMap<>();
@@ -229,6 +230,9 @@ class ResourcePostgresPersistence implements ResourcePersistence {
             row.put("sortOrder", result.getInt("sort_order"));
             row.put("enabled", result.getBoolean("enabled"));
             row.put("archived", result.getBoolean("archived"));
+            // archived_at 必须读：同 resources 那张表一个道理，insertCategory 会写它，
+            // 漏读就会在下一次业务写后被洗成 null（分类接口是整份 map 下发，前端会直接看到 null）。
+            row.put("archivedAt", instantText(result.getTimestamp("archived_at")));
             row.put("createdAt", instantText(result.getTimestamp("created_at")));
             row.put("updatedAt", instantText(result.getTimestamp("updated_at")));
             loadedCategories.add(row);
@@ -237,8 +241,9 @@ class ResourcePostgresPersistence implements ResourcePersistence {
         java.util.List<Map<String, Object>> loadedResources = new java.util.ArrayList<>();
         jdbc.query("""
                 SELECT resource_id, status, type, visibility, slug, title, summary, description, cover_url, category_id,
-                       tags::text, maintainer_member_id, admin_note, review_opinion, notification_status,
-                       created_by, updated_by, created_at, updated_at
+                       tags::text, maintainer_member_id, maintainer_snapshot::text, admin_note, review_opinion,
+                       notification_status, submitted_at, reviewed_at, published_at, visible_from, visible_until,
+                       created_by, updated_by, created_at, updated_at, deleted_at
                 FROM resource_items ORDER BY created_at
                 """, (org.springframework.jdbc.core.RowCallbackHandler) result -> {
             Map<String, Object> row = new java.util.LinkedHashMap<>();
@@ -254,6 +259,18 @@ class ResourcePostgresPersistence implements ResourcePersistence {
             row.put("categoryId", result.getString("category_id"));
             row.put("tags", readStringList(result.getString("tags")));
             row.put("maintainerMemberId", result.getString("maintainer_member_id"));
+            // 下面这 7 列必须读：写路径是 DELETE 全表 + 重插（replaceRows），insertItem 会把内存 Map 里的值写回库。
+            // 少读一列，那列就会在下一次任何业务写时被静默洗成 null —— 不报错、不 500，只是数据没了。
+            // 后果最严重的是 visible_from / visible_until：被洗成 null 后 isPublicVisible() 的两个窗口判断短路，
+            // 设了「未来可见」和「已过期」的资源会照常出现在公开列表里（2026-12-14 夜班实测确证）。
+            String maintainerSnapshot = result.getString("maintainer_snapshot");
+            row.put("maintainerSnapshot", maintainerSnapshot == null ? null : readObjectMap(maintainerSnapshot));
+            row.put("submittedAt", instantText(result.getTimestamp("submitted_at")));
+            row.put("reviewedAt", instantText(result.getTimestamp("reviewed_at")));
+            row.put("publishedAt", instantText(result.getTimestamp("published_at")));
+            row.put("visibleFrom", instantText(result.getTimestamp("visible_from")));
+            row.put("visibleUntil", instantText(result.getTimestamp("visible_until")));
+            row.put("deletedAt", instantText(result.getTimestamp("deleted_at")));
             row.put("adminNote", result.getString("admin_note"));
             row.put("reviewOpinion", result.getString("review_opinion"));
             row.put("notificationStatus", result.getString("notification_status"));
@@ -303,6 +320,8 @@ class ResourcePostgresPersistence implements ResourcePersistence {
                 entry.put("cloudMode", raw.get("cloud_mode"));
                 entry.put("passwordRequired", raw.get("password_required"));
                 entry.put("adminNote", raw.get("admin_note"));
+                entry.put("lastCheckedAt", normalizeIso(raw.get("last_checked_at")));
+                entry.put("expiresAt", normalizeIso(raw.get("expires_at")));
                 // key 必须叫 downloadEntry：读取端 entry(version) 取的是 version.get("downloadEntry")，
                 // 这里原来写成 "entry"，重启后内存里每个版本都没有下载入口，下载接口一律 404 43603，
                 // 但库里 resource_download_entries 明明是 ACTIVE —— 看起来像「资源没开下载」，其实是重启丢字段。
@@ -362,6 +381,20 @@ class ResourcePostgresPersistence implements ResourcePersistence {
 
     private static String instantText(java.sql.Timestamp value) {
         return value == null ? null : value.toInstant().toString();
+    }
+
+    /**
+     * 归一 row_to_json() 拼出来的时间字符串。
+     *
+     * <p>PostgreSQL 的 row_to_json 把 timestamptz 输出成 {@code 2026-05-22T00:00:00+00:00}，
+     * 而库里其余时间列都走 {@link #instantText} 输出 {@code ...Z}。内存里只允许存在一种时间格式，
+     * 否则前端 new Date() 与 Instant.parse 对两种写法表现不一致。
+     */
+    private static String normalizeIso(Object value) {
+        if (value == null) return null;
+        String text = value.toString();
+        if (text.isBlank()) return null;
+        return text.endsWith("+00:00") ? text.substring(0, text.length() - 6) + "Z" : text;
     }
 
     private void replaceRows(Iterable<Map<String, Object>> resources, Iterable<Map<String, Object>> categories, Iterable<List<Map<String, Object>>> versions, Iterable<Map<String, Object>> downloadRecords) {
