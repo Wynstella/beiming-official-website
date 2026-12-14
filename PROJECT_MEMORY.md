@@ -3657,3 +3657,80 @@ docker compose up -d backend
 - 真机：`/exam` 按钮样式达标，答满 5 题点提交 → `200 / code:0`、页面「试卷已提交」
 - 模板预览：15 题、15 个唯一题号、150 分、三规则 `enough: true`
 - 提交 `50adc81`，已推 origin/main
+
+## 2026-12-15 凌晨：resource 可空列被静默洗成 null（夜班 B4 那条真 bug 收口）
+
+### 背景
+
+12-14 夜班 B 批持久化对账发现 `resource` 是本轮唯一真 bug，按当时「只记账不改代码」的边界没动。
+本轮第一件事就是修它。根因是夜班已在 `.local-docs/persist-gaps-b4-2026-12-14.md` 写清的：
+`loadAll()` 只读 19 列、`insertItem` 写 27 列，漏的 7 列全是**可空列** —— 所以不报错、不 500，只静默丢数据。
+
+12-05 那次是同一个坑的另一面（漏读 `created_by`/`updated_by` 撞 NOT NULL，每次写都 500，很快被发现）。
+可空列这一面更隐蔽：**没有任何信号，直到有人去看公开列表**。
+
+### 可观测后果（真容器实测，不是推理）
+
+```
+改前：GET /resources 公开 16 条
+      future-pack 在公开列表: True          ← 设了 visibleFrom=2099
+      visible-expired-pack 在公开列表: True  ← 设了 visibleUntil=2020
+      前 5 条 publishedAt 全是 None → 排序退化成 id 顺序
+改后（重启读回）：公开 14 条，两条泄漏的资源消失，publishedAt 全部是真实时间戳
+```
+
+`isPublicVisible()` 判 `visible_from` / `visible_until`，值为 null 时两个窗口判断**短路**，
+于是「未来可见」「已过期」的资源照常公开。**这是用户可见的数据泄漏，不是内部一致性问题。**
+
+### 改动（commit `625e6d6`）
+
+| 项 | 内容 |
+|---|---|
+| `loadAll()` resources | SELECT 补 7 列 + 对应 `row.put`；`maintainer_snapshot` 走 `readObjectMap`，其余走 `instantText` |
+| `loadAll()` categories | 同类——`archived_at` 也漏读，而 `categoryPublic` 是**整份 map 下发**，前端会直接看到 null |
+| `loadAll()` downloadEntries | `last_checked_at` / `expires_at` 经 `row_to_json` 出来是 `+00:00`，其余时间列是 `Z` → 新增 `normalizeIso` 归一 |
+| 测试 | 新增 `ResourceReloadColumnCoverageIntegrationTest` 两条 |
+| 文档 | `docs/api-reference.md` 补「持久化回读的列集不变量」 |
+
+### 两条关键判据（下次别再踩）
+
+1. **回归断言不能写「非空」。** `submitted_at` / `reviewed_at` 当前在内存里**没有写入点**，值恒为 null；
+   写 `isNotNull()` 会红在正确实现上（我第一次就是这么错的）。正确的不变量是
+   `assertThat(reloaded.keySet()).contains(全部列名)` —— 判「读到了没有」；再对确有值的列
+   （`publishedAt` / `visibleFrom` / `maintainerSnapshot`）补行为断言。
+2. **「写 → 读」验不出来。** 不重启时内存是对的。必须再造一次业务写（触发 `replaceRows` 全表重写），
+   然后 `store.bootstrap()` 整份从库里读回，才复现得出泄漏。
+
+红灯两次都是真红：第一条报 `published_at` 为 null；第二条在修好列集之前，
+`bootstrap()` 之后 `future-pack` 立刻重新出现在公开列表里。
+
+### 历史数据回填
+
+代码修好只止住「不再继续洗」，**已经被洗成 null 的历史值要靠回填**：
+
+```sql
+UPDATE resource_items SET published_at = updated_at
+ WHERE status = 'PUBLISHED' AND published_at IS NULL AND updated_at IS NOT NULL;   -- 17 行
+UPDATE resource_items SET visible_from  = '2099-01-01T00:00:00Z' WHERE resource_id = 'res-future';
+UPDATE resource_items SET visible_until = '2020-01-01T00:00:00Z' WHERE resource_id = 'res-visible-expired';
+```
+
+`published_at` 取 `updated_at` 是当时的现实选择（它是能拿到的最接近的真实状态变更时间），
+不是精确的发布时间。**这是历史数据的不完美，记在这里，别当成了准确值。**
+
+### 验收
+
+- 后端全量 **941/941** BUILD SUCCESS（`mvn clean test`）
+- 资源模块 25/25（Contract 8 / PostgreSql 8 / Reload 2 / RequestDatabaseFlow 4 / SearchDoc 3）
+- 部署四步齐全：`mvn package -DskipTests` → `compose build backend` → `up -d` →
+  产物比对 **宿主 36847473 字节 == 容器 36847473 字节**
+- 真容器重启读回：公开 14 条、两条泄漏资源消失、`publishedAt` 非 null
+
+### 下一步
+
+1. `.local-docs/persist-gaps-b4-2026-12-14.md` 里 B5 建议的「下轮只加注释」还没做 ——
+   `upsertSession` 的 ON CONFLICT 只更新 21 列、14 列在 UPDATE 路径不写，
+   业务上全对（开卷即定）但**一个注释都没有**，属于「对的但没人知道为什么对」。纯注释，不动行为。
+2. 这个「列集必须覆盖」的不变量已写进 `docs/api-reference.md`，但**只有 resource 有测试守着**。
+   `guide` / `material` / `online-map` 三个整包快照模块理论上风险低（整份 jsonb），
+   但 `attendance` / `calendar` / `activity` / `community` 都是 record↔列映射，值得照同一条判据扫一遍。
