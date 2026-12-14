@@ -48,6 +48,7 @@ const DIRECTION_LABEL: Record<string, string> = {
   // 只把显示名从「后期」改成「后勤」。
   LATE_GAME: '后勤',
   TRAINEE: '见习',
+  COMMUNITY: '交流',
 }
 
 function fmtDuration(seconds: number | null | undefined): string {

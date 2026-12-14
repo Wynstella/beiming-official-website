@@ -40,7 +40,7 @@ import { DOC_SERVER_RULES } from '../../constants/rulesContent'
 import { newIdempotencyKey } from '../../utils/idempotency'
 import type { OnboardingProgressView } from '../../types/view-models'
 
-type ServerType = 'SURVIVAL' | 'MODPACK'
+type ServerType = 'SURVIVAL' | 'MODPACK' | 'GUEST'
 
 /**
  * 生电服方向 —— 只有四个（花蝉 2026-12-08 定）。
@@ -72,6 +72,11 @@ const DIRECTIONS = [
     label: '见习',
     desc: '最低准入门槛，没有生电基础、想跟着学的新手从这里开始。',
   },
+  {
+    value: 'COMMUNITY',
+    label: '交流',
+    desc: '不专攻某一项技术，主要参与群内交流、协助新人、整理分享 —— 花蝉 2026-12-14 新加的第五个方向。',
+  },
 ] as const
 
 const SERVER_TYPES: { value: ServerType; title: string; hint: string }[] = [
@@ -84,6 +89,11 @@ const SERVER_TYPES: { value: ServerType; title: string; hint: string }[] = [
     value: 'SURVIVAL',
     title: '原版生电服',
     hint: '需通过生电服服规考核与方向考核，申请时游戏账号必填。',
+  },
+  {
+    value: 'GUEST',
+    title: '其他服游客',
+    hint: '只是来北冥看看、串门交流的玩家。做一份基础见习问卷即可申请，管理员审核后给 1 天到永久的白名单。',
   },
 ]
 

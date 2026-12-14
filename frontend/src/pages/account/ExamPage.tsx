@@ -22,6 +22,7 @@ import { Pagination } from '../../components/data-display/Pagination'
 import { TimeDisplay } from '../../components/data-display/TimeDisplay'
 import { Seal } from '../../components/common/Seal'
 import { InkStroke } from '../../components/common/InkStroke'
+import { ReviewerApplicationCard } from './ReviewerApplicationCard'
 import { useRequest } from '../../hooks/useRequest'
 import { useCurrentUser } from '../../hooks/useCurrentUser'
 import { usePagination } from '../../hooks/usePagination'
@@ -85,12 +86,14 @@ const DIRECTION_LABELS: Record<string, string> = {
   BUILDING: '建筑',
   LATE_GAME: '后勤',
   TRAINEE: '见习',
+  COMMUNITY: '交流',
 }
 
 /** 服型中文名。`serverType` 一直是前端读过但没拆开显示的字段。 */
 const SERVER_TYPE_LABELS: Record<string, string> = {
   SURVIVAL: '原版生电服',
   MODPACK: '整合包服',
+  GUEST: '其他服游客',
 }
 
 
@@ -830,6 +833,10 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
           </div>
         </section>
       )}
+
+      {/* ── 阅卷人申请（花蝉 2026-12-14 定）：考核通过 + 3 周观察期转正后可自荐。
+           挂在观察期卡后面：还没走到这一步的人不需要看到「申请当阅卷人」。 ── */}
+      {whitelistGranted && <div className="mb-4"><ReviewerApplicationCard /></div>}
 
       {/* 行动卡：深墨底承托「现在能不能点」，与纸面卡拉开层级 */}
       <section className="mb-3 overflow-hidden rounded-b-lg border border-t-0 border-ink/15 bg-indigo px-6 py-5 text-rice-50">

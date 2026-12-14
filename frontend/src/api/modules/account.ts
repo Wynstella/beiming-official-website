@@ -335,6 +335,47 @@ export const submitExam = (sessionId: string, body: unknown) =>
 export const supplementExam = (sessionId: string, body: unknown) => patch<unknown>(ep.exam.meSessionSupplement(sessionId), body)
 export const getExamResult = (sessionId: string) => get<unknown>(ep.exam.meSessionResult(sessionId))
 
+// ── 阅卷人申请（花蝉 2026-12-14 定）──
+// 规则：考核通过 + 3 周观察期转正的成员，可以自己在考核台申请成为阅卷人。
+// 批准之后角色由服主授权（HELPER 只能 OWNER 给），所以状态里有个
+// APPROVED_PENDING_GRANT「已通过、待服主授权」——这不是失败，别当失败显示。
+export interface ReviewerEligibility {
+  eligible: boolean
+  reason: string | null
+  alreadyReviewer: boolean
+  probationPassed: boolean
+  probationPassedAt: string | null
+  whitelistApplicationId: string | null
+}
+
+export interface ReviewerApplication {
+  applicationId: string
+  displayName: string | null
+  motivation: string | null
+  weeklyHours: number | null
+  status: string
+  statusLabel: string
+  reviewComment: string | null
+  createdAt: string | null
+  submittedAt: string | null
+  reviewedAt: string | null
+  grantedAt: string | null
+  needsOwnerGrant: boolean
+  reviewerDisplayName?: string | null
+}
+
+export const getReviewerEligibility = () =>
+  get<ReviewerEligibility>('/reviewers/me/eligibility')
+export const getMyReviewerApplication = () =>
+  get<{ application: ReviewerApplication | null; eligibility: ReviewerEligibility }>(
+    '/reviewers/me/application',
+  )
+export const submitReviewerApplication = (body: { motivation: string; weeklyHours?: number }) =>
+  post<ReviewerApplication>('/reviewers/me/application', body)
+export const withdrawReviewerApplication = () =>
+  patch<ReviewerApplication>('/reviewers/me/application/withdraw', {})
+
+
 // ── whitelist ──
 export const getMyWhitelistApplications = () => get<WhitelistApplicationPage>(ep.whitelist.meApplications())
 export const getCurrentWhitelistApplication = () => get<unknown>(ep.whitelist.meCurrentApplication())

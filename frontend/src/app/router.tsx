@@ -65,6 +65,7 @@ import { NotificationPage } from '../pages/account/NotificationPage'
 import { SecurityPage } from '../pages/account/SecurityPage'
 import { OnboardingPage } from '../pages/account/OnboardingPage'
 import { ExamPage } from '../pages/account/ExamPage'
+import { ExamTakePage } from '../pages/account/ExamTakePage'
 import { MyContentPage } from '../pages/account/MyContentPage'
 import { MyTicketsPage } from '../pages/account/MyTicketsPage'
 import { WhitelistPage } from '../pages/account/WhitelistPage'
@@ -142,6 +143,16 @@ function useNavTransition(pathname: string): { direction: NavDirection; major: b
  *
  * AppRouter 只在路由变化时重渲染一次，它的 useRef 能跨页面存活，才是记 prev 的正确位置。
  */
+/**
+ * 无壳路由（2026-12-14）：不包 AppShell / AccountLayout，整页归页面自己管。
+ *
+ * <p>只给「作答」这种需要独占注意力的场景用 —— 考试时顶栏侧栏全消失，
+ * 考生没有别的路可点。花蝉 2026-12-14：「做题界面需要单独的考试界面」。
+ * 别拿它做普通页面，否则用户会失去全站导航。
+ */
+function bare(path: string, element: React.ReactNode) {
+  return <Route path={path} element={element} />
+}
 function shell(path: string, element: React.ReactNode, direction: NavDirection) {
   return (
     <Route
@@ -283,6 +294,8 @@ export function AppRouter() {
       {/* 2026-12-06 花蝉：「考核台应该有独立的页面，不能复用个人信息页」—— /exam 走站内普通壳，
           不再套 AccountLayout；/me/exams 仍是个人中心里的记录页。 */}
       {shell(ROUTES.EXAM, <ProtectedRoute><ExamPage standalone /></ProtectedRoute>, direction)}
+      {/* 作答页无壳：进去之后没有顶栏侧栏，交卷才回考核台。 */}
+      {bare(ROUTES.EXAM_TAKE, <ProtectedRoute><ExamTakePage /></ProtectedRoute>)}
       {shellAccount(ROUTES.MY_WHITELIST, <ProtectedRoute><WhitelistPage /></ProtectedRoute>, direction)}
       {shellAccount(ROUTES.MY_INVITATIONS, <ProtectedRoute><InvitationsPage /></ProtectedRoute>, direction)}
       {shellAccount(ROUTES.MY_ATTENDANCE, <ProtectedRoute><AttendancePage /></ProtectedRoute>, direction)}

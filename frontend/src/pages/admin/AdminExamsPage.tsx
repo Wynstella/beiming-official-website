@@ -59,6 +59,7 @@ const DIRECTION_LABELS: Record<string, string> = {
   BUILDING: '建筑',
   GENERAL: '通用',
   TRAINEE: '见习',
+  COMMUNITY: '交流',
 }
 
 const ATTEMPT_LABELS: Record<string, string> = {

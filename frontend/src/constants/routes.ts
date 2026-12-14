@@ -28,7 +28,9 @@ export const ROUTES = {
   ACTIVITY_DETAIL: '/activities/:id',
   CALENDAR: '/calendar',
   /** 独立考试页（2026-12-04）：顶栏在未通过考核时出现入口，通过后收进个人中心 */
-  EXAM: '/exam',
+  EXAM: '/exam',
+  /** 独立作答页：无顶栏侧栏的全屏卷面（2026-12-14）。 */
+  EXAM_TAKE: '/exam/take/:sessionId',
   CHANGELOG: '/changelog',
   CHANGELOG_DETAIL: '/changelog/:id',
 
