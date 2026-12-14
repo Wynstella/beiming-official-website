@@ -394,6 +394,46 @@ class ExamSessionRuleFieldsPersistenceTest {
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.status").value("SUPPLEMENT_SUBMITTED"));
     }
 
+    @Test
+    @DisplayName("EXAM-PERSIST-013 存草稿后重启，paper 仍能读回未交的作答与 lastSavedAt")
+    void draftAnswersSurviveReload() throws Exception {
+        String sessionId = createGeneralSession("cancel-token");
+        List<Map<String, Object>> draft = List.of(
+                Map.of("questionId", "q-general-single", "selectedOptionIds", List.of("A")));
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .put("/api/v1/exams/me/sessions/" + sessionId + "/answers")
+                        .header("Authorization", "Bearer cancel-token")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of(
+                                "answers", draft,
+                                "idempotencyKey", "save-" + UUID.randomUUID()))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+
+        // 草稿的落库点在 exam_sessions.answer_snapshot + last_saved_at；exam_answer_sheets 只是留痕。
+        // 只写留痕不写场次行时：页面上「已自动保存」闪一下，重启后一个字都读不回来，
+        // lastSavedAt 也一直是 null —— 答题中途关标签照样全丢，跟没存一样。
+        refreshStore();
+
+        String body = mvc.perform(get("/api/v1/exams/me/sessions/" + sessionId + "/paper")
+                        .header("Authorization", "Bearer cancel-token"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode data = json.readTree(body).path("data");
+
+        assertThat(data.path("answers").isMissingNode())
+                .as("paper 必须带 answers 让答题页恢复草稿；缺这个字段前端只能从空白开始")
+                .isFalse();
+        assertThat(data.path("answers").size())
+                .as("存了 1 条草稿，重启后重新进卷面必须回填 1 条")
+                .isEqualTo(1);
+        assertThat(data.path("answers").get(0).path("questionId").asText()).isEqualTo("q-general-single");
+        assertThat(data.path("lastSavedAt").isNull())
+                .as("lastSavedAt 要跟着落库：null 等于「从没存过」，前端没法告诉考生草稿是否还在")
+                .isFalse();
+        assertThat(data.path("sessionId").asText()).isEqualTo(sessionId);
+    }
+
     // ── 辅助 ──
 
     /** 开一张通用卷（不看申请、不用 applicationId），返回 sessionId。 */

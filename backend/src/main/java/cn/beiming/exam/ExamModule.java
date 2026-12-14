@@ -1056,6 +1056,10 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
         session.updatedAt = nowIso();
         Map<String, Object> sheet = mapOf("sessionId", session.sessionId, "answers", session.answers, "draft", true, "savedAt", nowIso(), "submittedAt", null);
         remember(user.userId(), "SAVE:" + sessionId, body, sheet);
+        // 2026-12-14 修：草稿原来只写 exam_answer_sheets 留痕，不更新 exam_sessions 那一行。
+        // 后果：页面上「已自动保存」闪一下，进程重启后答案和 lastSavedAt 全丢，跟没存一样。
+        // 读回的唯一来源是场次行 —— 所以 answerPersistenceView 带上完整场次字段，
+        // persistAnswerWrite 里连同 upsertSession 一起写（不新增幂等 scope / 审计条数）。
         persistence.persistAnswerWrite(request, user.userId(), actorRole(user), "exam.save-answers", "EXAM_ANSWERS_SAVED", idempotencyKey(body), canonical(body), answerPersistenceView(session, sheet), sheet, 200);
         return sheet;
     }
@@ -2036,7 +2040,7 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
         // 前端作答页的倒计时读 expiresAt（ExamTakePage 的 useCountdown(data?.expiresAt)）；
         // 这里不带它，限时再正确页面也只会显示「不限时」。
         // startedAt 一并给出：前端要用它算「已经过了多久」，不必再单开一次场次查询。
-        return mapOf("paperId", session.paperId, "sessionId", session.sessionId, "templateId", session.templateId, "templateVersion", session.templateVersion, "reviewDirection", session.reviewDirection, "paperDirection", paperDirection, "attemptType", session.attemptType, "timeLimitMinutes", session.timeLimitMinutes, "startedAt", session.startedAt, "expiresAt", session.expiresAt, "questions", session.questions.stream().map(q -> questionView(q, admin)).toList(), "totalScore", objective + manual, "objectiveTotalScore", objective, "manualTotalScore", manual, "generatedAt", session.createdAt);
+        return mapOf("paperId", session.paperId, "sessionId", session.sessionId, "templateId", session.templateId, "templateVersion", session.templateVersion, "reviewDirection", session.reviewDirection, "paperDirection", paperDirection, "attemptType", session.attemptType, "timeLimitMinutes", session.timeLimitMinutes, "startedAt", session.startedAt, "expiresAt", session.expiresAt, "questions", session.questions.stream().map(q -> questionView(q, admin)).toList(), "totalScore", objective + manual, "objectiveTotalScore", objective, "manualTotalScore", manual, "generatedAt", session.createdAt, "answers", session.answers, "lastSavedAt", session.lastSavedAt);
     }
 
     private Map<String, Object> questionView(ExamQuestionRecord question, boolean admin) {
@@ -2062,7 +2066,14 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
     }
 
     private Map<String, Object> answerPersistenceView(ExamSessionRecord session, Map<String, Object> sheet) {
-        Map<String, Object> view = new LinkedHashMap<>(sheet);
+        // 2026-12-14 修：原来这里只从 sheet 拷一份、再补 status —— 没有场次行字段，
+        // persistAnswerWrite 也就无从更新 exam_sessions。现在以整份场次视图为底，
+        // 叠上草稿独有的 draft / savedAt / submittedAt，让同一事务里能把
+        // answer_snapshot 和 last_saved_at 一起落库。
+        Map<String, Object> view = sessionPersistenceView(session);
+        view.put("draft", sheet.get("draft"));
+        view.put("savedAt", sheet.get("savedAt"));
+        view.put("submittedAt", sheet.get("submittedAt"));
         view.put("status", session.status);
         return view;
     }

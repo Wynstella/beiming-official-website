@@ -76,6 +76,16 @@ interface ExamPaper {
   startedAt?: string
   expiresAt?: string
   status?: string
+  /** 已存的草稿答案（后端 answer_snapshot）；重新进卷面时用它回填，别让考生从头再答一遍。 */
+  answers?: SavedAnswer[]
+  /** 上次存草稿的时间；null/缺省 = 从没存过。 */
+  lastSavedAt?: string | null
+}
+
+interface SavedAnswer {
+  questionId?: string
+  selectedOptionIds?: string[]
+  textAnswer?: string | null
 }
 
 interface AnswerState {
@@ -151,6 +161,29 @@ export function ExamTakePage() {
     if (!sessionId) return
     run(() => getExamPaper(sessionId) as Promise<ExamPaper>)
   }, [run, sessionId])
+
+  // 草稿回填：后端 paper 带 answers（answer_snapshot），重新进卷面 / 刷新后先给考生把
+  // 已经答过的题填回去。只在第一次拿到 data 时做一次（dirty 之后不再覆盖用户正在改的答案）。
+  const restored = useRef(false)
+  useEffect(() => {
+    if (restored.current || !data) return
+    const saved = data.answers
+    if (!Array.isArray(saved) || saved.length === 0) {
+      restored.current = true
+      return
+    }
+    const next: Record<string, AnswerState> = {}
+    for (const item of saved) {
+      if (!item?.questionId) continue
+      next[item.questionId] = {
+        selectedOptionIds: Array.isArray(item.selectedOptionIds) ? item.selectedOptionIds : [],
+        textAnswer: item.textAnswer ?? '',
+      }
+    }
+    restored.current = true
+    setAnswers(next)
+    setNotice(data.lastSavedAt ? '已恢复上次没交的作答' : '')
+  }, [data])
 
   // 刷新/关页前拦一下：草稿是每题改动就存，但可能正在输入简答
   useEffect(() => {

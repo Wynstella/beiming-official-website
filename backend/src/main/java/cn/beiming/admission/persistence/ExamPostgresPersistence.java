@@ -83,6 +83,9 @@ public class ExamPostgresPersistence implements ExamPersistence {
     @Override
     @Transactional
     public void persistAnswerWrite(HttpServletRequest request, String actorUserId, String actorRole, String scope, String action, String idempotencyKey, String fingerprint, Map<String, Object> answerSheet, Map<String, Object> responseBody, int responseCode) {
+        // answerSheet 里带着整份场次字段（见 ExamModule.answerPersistenceView）：
+        // 草稿的答案与 last_saved_at 必须落到 exam_sessions 那一行，否则重启读不回来。
+        upsertSession(answerSheet);
         insertAnswerSheet(request, actorUserId, answerSheet);
         insertAudit(request, actorUserId, actorRole, "EXAM_SESSION", text(answerSheet, "sessionId"), action, "LOW", text(answerSheet, "status"), text(answerSheet, "status"), null);
         insertIdempotency(actorUserId, scope, idempotencyKey, fingerprint, responseCode, responseBody);
