@@ -1041,6 +1041,11 @@ PostgreSQL 是 `attendance` 正式持久化验收依据。成功写接口必须�
 | `post` | 社区帖子 | 已通过审核且公开 | `/community/posts/{postId}` |
 | `activity` | 活动模块（2026-12-14 新增） | 与 `/sitemap.xml` 同源：`isPublicVisible` | `/activities/{activityId}` |
 | `changelog` | 更新日志（2026-12-14 新增） | 与 `/sitemap.xml` 同源：`PUBLISHED` + `PUBLIC` | `/changelog/{releaseId}` |
+| `resource` | 资源库（2026-12-14 新增） | 与 `/resources` 列表同源：`isPublicVisible`（`PUBLISHED` + 非 `ADMIN_ONLY` + 在 `visibleFrom` / `visibleUntil` 窗口内） | `/resources/{resourceId}` |
+
+`resource` 文档的可检索字段：`title` 走标题索引（含拼音三形态），`summary`、`description`、`category`（分类名）、`type`（资源类型枚举）、`tags` 走附加文本。**分类名进索引是刻意的**：搜「材质包」要能带出该分类下的全部资源，哪怕某个资源的标题里没有这三个字；这与云盘那边「不要把 kind 放进可检索字段」是相反取舍——`kind` 每条都一样是噪音，分类名有区分度。`payload` 回传 `id`、`kind`、`title`、`slug`、`summary`、`type`、`categoryName`、`tags`、`updatedAt`、`url`。
+
+`ADMIN_ONLY` 的资源**不进索引**：公开详情对它是 `404/43600`，索引里若留着它，用户搜得到、点进去 404，比搜不到更糟。这条由 `ResourceStore.indexDocs()` 与 `publicResources` 共用同一个 `isPublicVisible` 保证，不靠调用方自觉。
 
 **验收口径**：新增一个内容域必须同时满足三条 —— ①`indexDocs()` 的过滤口径与公开列表/sitemap 同源（搜到点进去 404 比搜不到更糟）；②索引 `url` 必须指向前端真实存在的路由；③拿**只出现在正文**的词验证（标题里就有的词会掩盖 body 未入索引）。
 

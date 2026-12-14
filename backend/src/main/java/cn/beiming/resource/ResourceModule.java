@@ -1823,6 +1823,68 @@ class ResourceStore {
         throw new ApiException(400, 40001, "invalid object");
     }
 
+    /**
+     * 站内搜索用：可见资源的可检索文档（2026-12-14 补）。
+     *
+     * <p>此前 Cmd+K 搜资源名一条都出不来 —— 资源库早就有公开列表接口，属于
+     * 「能力在、索引没接」，和 guide / activity / changelog 当初的缺口一样。
+     *
+     * <p><b>过滤口径与 {@link #publicResources} 严格同源</b>（都走 {@link #isPublicVisible}），
+     * 否则搜得到的东西点进去 404。ADMIN_ONLY 也排除 —— 公开详情本来就对它返回 404。
+     *
+     * <p>分类名进可检索文本：搜「材质包」要能带出 cat-client 下的整类资源，
+     * 哪怕那条资源的标题里没有「材质包」三个字。
+     */
+    java.util.List<java.util.Map<String, Object>> indexDocs() {
+        java.util.List<java.util.Map<String, Object>> docs = new java.util.ArrayList<>();
+        for (Map<String, Object> item : resources.values()) {
+            if (!isPublicVisible(item)) continue;
+            String id = str(item.get("resourceId"));
+            if (id == null) continue;
+
+            java.util.LinkedHashMap<String, Object> doc = new java.util.LinkedHashMap<>();
+            doc.put("id", id);
+            doc.put("kind", "resource");
+            doc.put("title", str(item.get("title")));
+            doc.put("slug", str(item.get("slug")));
+            doc.put("summary", str(item.get("summary")));
+            doc.put("description", str(item.get("description")));
+            doc.put("type", str(item.get("type")));
+            doc.put("category", categoryNameOf(item));
+            doc.put("tags", list(item.get("tags")));
+            doc.put("updatedAt", str(item.get("updatedAt")));
+            docs.add(doc);
+        }
+        return docs;
+    }
+
+    /** sitemap 用：可见资源的站内路径。过滤器与 {@link #indexDocs()} 同源。 */
+    java.util.List<cn.beiming.core.SiteEntry> siteEntries() {
+        java.util.List<cn.beiming.core.SiteEntry> rows = new java.util.ArrayList<>();
+        for (Map<String, Object> item : resources.values()) {
+            if (!isPublicVisible(item)) continue;
+            String id = str(item.get("resourceId"));
+            if (id == null) continue;
+            rows.add(new cn.beiming.core.SiteEntry(
+                    "/resources/" + id,
+                    str(item.get("title")),
+                    str(item.get("summary")),
+                    str(item.get("updatedAt")),
+                    "resource"));
+        }
+        return rows;
+    }
+
+    /** 分类名；分类被停用/归档时返回 null（和 publicCategoryFor 的口径一致）。 */
+    private String categoryNameOf(Map<String, Object> item) {
+        String categoryId = str(item.get("categoryId"));
+        if (categoryId == null) return null;
+        Map<String, Object> cat = categories.get(categoryId);
+        if (cat == null) return null;
+        if (!Boolean.TRUE.equals(cat.get("enabled")) || Boolean.TRUE.equals(cat.get("archived"))) return null;
+        return str(cat.get("name"));
+    }
+
     private static String str(Object value) {
         return value == null ? null : value.toString();
     }
