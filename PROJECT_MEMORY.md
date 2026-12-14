@@ -1029,7 +1029,7 @@ GET  .../events                     → 只剩 cal-seed-public  # 集合被重�
    （`NOT_IMPLEMENTED` / `moduleModes` 决定），并不读 seed 索引；看起来像「193 天前的快照」是因为
    `lastCheckedAt` 写死成常量 `AdminStore.NOW`（`2026-05-22T12:00:00Z`）、`latencyMs` 写死 3。
    所以要做的不是加定时采集，而是把这几处常量换成真实值。
-2. 后台还缺 `/admin/settings` 页面（`GET` / `PATCH /admin/settings` 已有）。
+2. ~~后台还缺 `/admin/settings` 页面~~ **已证伪（2026-12-14 对账）**：`AdminSettingsPage.tsx` 339 行、`routes.ts:71` 有 `ADMIN_SETTINGS`、`router.tsx:296` 已挂载、另有测试文件。原句写于页面落地之前，`curl /admin/settings` 401（未登录），接口与页面都在。
 3. 待办里的 `targetRoute` 建议后端改成指向真实可用的前端路由，或至少标注 `routeExists`。
 4. 审计页现在把失败/风险都摊开了，但没有「按时间倒序确认」之外的告警联动——要不要在失败条数 > 0 时给概览页挂一个提醒，值得定。
 
@@ -1315,7 +1315,7 @@ UPDATE admin_module_indexes
 - **R9 性能/可访问性** `9cc471a`：react-vendor 分包（主包 455→298 kB / gzip 131→78），
   全局 `:focus-visible` 环。
 
-**R10 待做（计划已写进 `.local-docs/plan-2026-12-03.md`）**：内容编辑器（AdminContentPage 57 行空壳）、
+**R10 待做（计划已写进 `.local-docs/plan-2026-12-03.md`）**：内容编辑器（~~AdminContentPage 57 行空壳~~ **已证伪（2026-12-14 对账）**：该文件现为 **1061 行**，编辑器早已重做完成，原句停留在空壳时期）、
 举报处理台、审核批量操作、邀请码后台导出。
 
 ### 环境坑（下次直接照抄）
@@ -1526,10 +1526,10 @@ token 从 `auth_sessions.token_value`（`revoked_at is null and expires_at > now
 
 ### 待办 / 下一批
 
-1. **P1 管理员指南编辑界面** —— 仍未做，`AdminGuidesPage` 只有只读版本列表。
+1. ~~**P1 管理员指南编辑界面** —— 仍未做，`AdminGuidesPage` 只有只读版本列表。~~ **已证伪（2026-12-14 对账）**：`AdminGuidesPage.tsx` 现为 **714 行**，文件内已有写操作入口（编辑 / PATCH 相关 3 处）。
 2. **P1 各板块独立管理页** —— 分法还没跟花蝉确认。
 3. **P2 指南 toc** —— 37 篇 `toc` 全为 `[]`，详情页右侧「本篇章节」因此基本不出现；需要导入时从 `##` 标题生成。
-4. **接口缺口**：公开成员组列表（只有 admin 的 `GET /admin/groups`）、资源公开契约无 `downloads`。
+4. ~~**接口缺口**：公开成员组列表（只有 admin 的 `GET /admin/groups`）~~ **已证伪（2026-12-14 对账）**：`GET /profile/groups` 实测 **200 / code:0**，`ProfileModule.java:96` 有 `@GetMapping("/groups")`；当时看到的「没有」其实是表里 0 行数据，不是接口不存在。资源公开契约无 `downloads` 那条仍待核。
 5. **数据缺口（非代码）**：`profile_members` 0 行、`server_status_*` 全空、`notification_messages` 0 行、28 条资源 0 个版本 —— 这些页面只能验空态。
 
 ## 2026-12-04 凌晨（续）：红灯清零 + 三张管理台
@@ -3525,7 +3525,9 @@ A2 素材详情（后端无 `/{slug}` 路由）、A6 群入口（全仓无群号
 
 另外接上了 `GET /server-status/outages`（公开、实调 200）的过往事故时间线：标题、严重度、状态、起止时间。空列表时写的是「还没有记录过事故，这**不是**一切正常的证明」——不能把「没记录」讲成「没出过事」。
 
-**90 天 uptime 热力条没做，故意的**：快照只有两小时量、`status` 全是 `UNKNOWN`（seed 地址 `v4.mc-4.beiming.games` ping 不通）。画出来是假的，等真探测接上再说。
+**90 天 uptime 热力条没做，故意的**：快照 `status` 全是 `UNKNOWN`（seed 地址 `v4.mc-4.beiming.games` ping 不通）。画出来是假的，等真探测接上再说。
+
+**2026-12-14 对账订正**：原句写的「`server-status/history`、`/snapshots`、`/uptime` 全 502」是**路径写错**——真实路由只有 `GET /server-status/history/snapshots`（`ServerStatusModule.java:127`），实测 **200**；`/history`、`/snapshots`、`/uptime` 三条压根没注册，502 是假路径落进 `/api/v1/**` 兜底转发。快照实测 **20 条、`{UNKNOWN: 20}`、跨度 3 分钟（20:00:04 → 20:03:06）** —— 数据确实不够，所以仍不画：判据已写进 `frontend/src/lib/uptimeTrendReadiness.ts`（要求「有真实状态样本」+「跨度 ≥ 7 天」），不够时页面如实显示原因。
 
 ### B4 Cmd+K 命令面板
 
@@ -3536,7 +3538,9 @@ A2 素材详情（后端无 `/{slug}` 路由）、A6 群入口（全仓无群号
 - 搜索挂了**单独弹一条**「全文搜索没连上，下面只有页面跳转结果」——不能因为本地结果还在，就让失败噤声；
 - 最近搜索存 localStorage 5 条；↑↓ 选、回车去、Esc 关。
 
-**发现但没修的缺口**：`/search` 只覆盖 `content` 和 `guide` 两个 scope。社区帖子、活动、更新日志、资源都没进索引（实测搜「活动」只命中 content）。要扩索引是后端活，单独排期。
+~~**发现但没修的缺口**：`/search` 只覆盖 `content` 和 `guide` 两个 scope。社区帖子、活动、更新日志、资源都没进索引（实测搜「活动」只命中 content）。~~ 
+
+**2026-12-14 订正并已修**：实际早就接了 `content` / `guide` / `post` 三路。本轮补 `ActivitySearchDocExporter` + `ChangelogSearchDocExporter`，`SiteSearchService` 接上两段（commit `34c1022`）。实测 `GET /search?q=北冥公开活动` → **200**，命中 `guide 4` + `activity 1`（`/activities/act-6`）+ `changelog 1`（`/changelog/chg-seed-public`）。**资源（resource）仍未进索引**，这条仍算真缺口，需给 `ResourceModule` 加 `indexDocs()`。
 
 ### 显示名：契约测试拦住了一次错误设计
 
