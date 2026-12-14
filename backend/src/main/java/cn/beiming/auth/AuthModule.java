@@ -3177,6 +3177,14 @@ class AuthStore implements AuthSessionResolver {
 
 @RestControllerAdvice(assignableTypes = AuthController.class)
 class AuthExceptionHandler {
+    /**
+     * 兜底异常必须留堆栈：这个处理器吃掉的是「没预料到的」异常，而它是唯一出口。
+     * 2026-12-14 之前这里什么都不打，注册报 50000 时日志一片干净，
+     * 只能靠猜和复现去定位（那次真机就是这样查了一晚上）。
+     * 打堆栈不等于泄露：响应体仍是笼统的 internal server error，堆栈只进服务端日志。
+     */
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AuthExceptionHandler.class);
+
     @ExceptionHandler(ApiException.class)
     ResponseEntity<Map<String, Object>> api(ApiException exception) {
         Map<String, Object> body = AuthController.envelope(exception.code, exception.getMessage(), null);
@@ -3190,6 +3198,8 @@ class AuthExceptionHandler {
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> any(Exception exception) {
         int code = exception instanceof AuditWriteException || exception instanceof SessionCreationException ? 51100 : 50000;
+        LOG.error("auth API failed with {} (requestId={}): {}",
+                code, RequestIdFilter.currentRequestId(), exception.toString(), exception);
         Map<String, Object> body = AuthController.envelope(code, "internal server error", null);
         body.put("requestId", RequestIdFilter.currentRequestId());
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body);
