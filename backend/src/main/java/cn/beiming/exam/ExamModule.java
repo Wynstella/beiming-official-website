@@ -657,6 +657,9 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
         int objectivePassFromColumn = intOr(row.get("objectivePassScore"), 0);
         session.passScore = passFromColumn > 0 ? passFromColumn : intOr(score.get("passScore"), 0);
         session.objectivePassScore = objectivePassFromColumn > 0 ? objectivePassFromColumn : intOr(score.get("objectivePassScore"), 0);
+        // 限时也只认独立列：它决定 expiresAt 与前端倒计时，落库前一直是内存值，
+        // 重启读回 0 会让前端显示「不限时」、过期判定一并失效。
+        session.timeLimitMinutes = intOr(row.get("timeLimitMinutes"), 0);
         session.manualRequired = Boolean.TRUE.equals(score.get("manualRequired"));
         session.manualReview = mapOfObject(row.get("manualReview"));
         session.supplementRequest = mapOfObject(row.get("supplementRequest"));
@@ -1010,6 +1013,8 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
         if (!"IN_PROGRESS".equals(session.status)) {
             throw new ExamException(409, Set.of("AUTO_PASSED", "AUTO_FAILED", "MANUAL_PASSED", "MANUAL_FAILED", "PENDING_MANUAL_REVIEW", "SUPPLEMENT_SUBMITTED").contains(session.status) ? 43918 : 43913, "cannot save answers");
         }
+        // 存草稿同样挡超时：不然到期后还能偷偷改答案，再交给管理员人工复核。
+        requireNotExpired(session, "cannot save answers");
         List<Map<String, Object>> answers = answerList(body);
         validateAnswers(session, answers, false, false);
         failStoreOnly(request);
@@ -1030,6 +1035,9 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
         if (!"IN_PROGRESS".equals(session.status)) {
             throw new ExamException(409, Set.of("PENDING_MANUAL_REVIEW", "AUTO_PASSED", "AUTO_FAILED", "MANUAL_PASSED", "MANUAL_FAILED").contains(session.status) ? 43918 : 43913, "cannot submit");
         }
+        // 超时就不再收卷：倒计时到 0 之后还能交，等于「限时」只是页面上的装饰。
+        // 2026-12-14 实测：把 expires_at 拨到 10 分钟前，submit 照样 200 判分。
+        requireNotExpired(session, "cannot submit");
         List<Map<String, Object>> answers = answerList(body);
         validateAnswers(session, answers, true, false);
         failBeforeWrite(request);
@@ -1912,6 +1920,30 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
         return session;
     }
 
+    /**
+     * 限时到点就不许再写答案，也不许交卷。
+     *
+     * <p>为什么要后端判而不是只靠页面倒计时：前端只负责把数字变红加一句提醒
+     * （ExamTakePage 的 urgent 分支），刷新页面、直接调接口都能绕过；而「限时」
+     * 是对考生的规则，规则的最后一关必须在服务端。
+     *
+     * <p>没有 expiresAt 的场次（`timeLimitMinutes<=0`，不限时卷）直接放行 ——
+     * 这是有意开的洞，不是漏判。
+     */
+    private void requireNotExpired(ExamSessionRecord session, String message) {
+        if (session.expiresAt == null || session.expiresAt.isBlank()) return;
+        java.time.Instant deadline;
+        try {
+            deadline = java.time.Instant.parse(session.expiresAt);
+        } catch (java.time.format.DateTimeParseException ignored) {
+            // 时间串坏掉就当作不限时，别因为脏数据把考生整场锁死。
+            return;
+        }
+        if (java.time.Instant.now().isAfter(deadline)) {
+            throw new ExamException(409, 43927, "exam session expired: " + message);
+        }
+    }
+
     private ExamQuestionRecord requireQuestion(String questionId) {
         ExamQuestionRecord question = questions.get(questionId);
         if (question == null) throw new ExamException(404, 43902, "question not found");
@@ -1958,7 +1990,15 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
     private Map<String, Object> paperView(ExamSessionRecord session, boolean admin) {
         int objective = session.questions.stream().filter(q -> !"SHORT_TEXT".equals(q.type)).mapToInt(q -> q.score).sum();
         int manual = session.questions.stream().filter(q -> "SHORT_TEXT".equals(q.type)).mapToInt(q -> q.score).sum();
-        return mapOf("paperId", session.paperId, "sessionId", session.sessionId, "templateId", session.templateId, "templateVersion", session.templateVersion, "reviewDirection", session.reviewDirection, "attemptType", session.attemptType, "timeLimitMinutes", session.timeLimitMinutes, "questions", session.questions.stream().map(q -> questionView(q, admin)).toList(), "totalScore", objective + manual, "objectiveTotalScore", objective, "manualTotalScore", manual, "generatedAt", session.createdAt);
+        // reviewDirection 是「考生意向方向」（填报时选的），不等于「这张卷考什么方向」。
+        // 通用卷的 reviewDirection 照样是 REDSTONE，直接拿去渲染卷头会把通用卷显示成「红石向」
+        // （2026-12-14 真机走查发现：exam-3300 是 15 题通用卷，页面写着「红石向」）。
+        // paperDirection 才是卷头的口径：通用卷恒为 GENERAL，方向卷才用意向方向。
+        String paperDirection = "GENERAL".equals(session.stage) ? "GENERAL" : session.reviewDirection;
+        // 前端作答页的倒计时读 expiresAt（ExamTakePage 的 useCountdown(data?.expiresAt)）；
+        // 这里不带它，限时再正确页面也只会显示「不限时」。
+        // startedAt 一并给出：前端要用它算「已经过了多久」，不必再单开一次场次查询。
+        return mapOf("paperId", session.paperId, "sessionId", session.sessionId, "templateId", session.templateId, "templateVersion", session.templateVersion, "reviewDirection", session.reviewDirection, "paperDirection", paperDirection, "attemptType", session.attemptType, "timeLimitMinutes", session.timeLimitMinutes, "startedAt", session.startedAt, "expiresAt", session.expiresAt, "questions", session.questions.stream().map(q -> questionView(q, admin)).toList(), "totalScore", objective + manual, "objectiveTotalScore", objective, "manualTotalScore", manual, "generatedAt", session.createdAt);
     }
 
     private Map<String, Object> questionView(ExamQuestionRecord question, boolean admin) {
