@@ -315,13 +315,13 @@ class OnboardingStore {
     /** 运行时的真实时间戳（UTC 带 Z）。 */
     private static String nowIso() { return java.time.Instant.now().toString(); }
     private static final Set<String> STATUSES = Set.of("NOT_STARTED", "IN_PROGRESS", "BLOCKED", "READY_FOR_EXAM", "WAITING_EXAM", "READY_FOR_WHITELIST", "WAITING_WHITELIST", "COMPLETED", "CANCELLED");
-    private static final Set<String> DIRECTIONS = Set.of("REDSTONE", "LATE_GAME", "BUILDING", "GENERAL", "TRAINEE");
+    private static final Set<String> DIRECTIONS = Set.of("REDSTONE", "LATE_GAME", "BUILDING", "GENERAL", "TRAINEE", "COMMUNITY");
     /**
      * 服型（花蝉 2026-11-27 定）：决定考核内容与后续绑定是否强制。
      * SURVIVAL 原版生电服 → 按《生电服服规》出题（更新抑制/立项/假人/打印机等 13+ 条硬性规定）；
      * MODPACK 整合包服 → 只考《服务器守则》基本友好合作，不考生电技术条款。
      */
-    private static final Set<String> SERVER_TYPES = Set.of("SURVIVAL", "MODPACK");
+    private static final Set<String> SERVER_TYPES = Set.of("SURVIVAL", "MODPACK", "GUEST");
     private static final Set<String> RESET_STEPS = Set.of("ACCOUNT_READY", "PROFILE_CONFIRMED", "RULES_CONFIRMED", "DIRECTION_SELECTED");
     private final Map<String, ApplicationRecord> applications = new ConcurrentHashMap<>();
     private final Map<String, String> currentByUser = new ConcurrentHashMap<>();

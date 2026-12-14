@@ -24,4 +24,17 @@ public interface WhitelistPersistence {
      * <p>返回空表示没有持久化后端（内存模式），沿用原有空初始状态。
      */
     List<Map<String, Object>> loadApplications();
+
+    /**
+     * 查该账号最近一次「观察期已转正」的白名单记录。
+     *
+     * <p>给阅卷人资格判定用（{@code ProbationLookup}）。放在持久化层而不是模块内直接查库，
+     * 是因为 admission-core 的模块源码禁止出现 {@code JdbcTemplate}——
+     * 库访问只能从 {@code admission.persistence} 走。内存模式返回 null。
+     *
+     * @return 含 {@code applicationId} 与 {@code probationDecidedAt} 的两字段视图；没有则 null
+     */
+    default Map<String, Object> findPassedProbation(String userId) {
+        return null;
+    }
 }

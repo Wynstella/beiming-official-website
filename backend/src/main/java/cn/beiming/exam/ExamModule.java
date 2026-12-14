@@ -437,13 +437,13 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(ExamStore.class);
     /** 运行时的真实时间戳（UTC 带 Z）。 */
     private static String nowIso() { return java.time.Instant.now().toString(); }
-    private static final Set<String> DIRECTIONS = Set.of("REDSTONE", "LATE_GAME", "BUILDING", "GENERAL", "TRAINEE");
+    private static final Set<String> DIRECTIONS = Set.of("REDSTONE", "LATE_GAME", "BUILDING", "GENERAL", "TRAINEE", "COMMUNITY");
     /**
      * 服型（花蝉 2026-11-27 定）：考核内容分岔的维度。
      * SURVIVAL 原版生电服按《生电服服规》出题（更新抑制/立项/假人/打印机等硬性条款），
      * MODPACK 整合包服只考《服务器守则》的基本友好合作。
      */
-    private static final Set<String> SERVER_TYPES = Set.of("SURVIVAL", "MODPACK");
+    private static final Set<String> SERVER_TYPES = Set.of("SURVIVAL", "MODPACK", "GUEST");
     private static final Set<String> TYPES = Set.of("SINGLE_CHOICE", "MULTIPLE_CHOICE", "TRUE_FALSE", "SHORT_TEXT");
     /** 题目状态。DRAFT 建出来后必须显式置 ACTIVE 才进试卷池（此前缺这一步，接口建的题永远选不中） */
     private static final Set<String> QUESTION_STATUSES = Set.of("DRAFT", "ACTIVE");
@@ -1090,6 +1090,8 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
             case "LATE_GAME" -> "后期";
             case "BUILDING" -> "建筑";
             case "TRAINEE" -> "见习";
+            case "COMMUNITY" -> "交流";
+            case "GENERAL" -> "通用";
             default -> "通用";
         };
     }
@@ -1558,6 +1560,34 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
         if ("ARCHIVED".equals(template.status)) throw new ExamException(409, 43922, "template archived");
         failBeforeWrite(request);
         if (body.containsKey("name")) template.name = validateRequiredString(body, "name", 1, 80);
+        // 此前这里**只认 name**，body 里其它字段全被静默丢掉：PATCH 返回 200、
+        // 版本号还 +1，但 questionRules / passScore 一个都没变（2026-12-14 建方向卷时
+        // 连改三次规则，预览数字一动不动，就是这么来的）。管理端能改的字段必须真改。
+        if (body.containsKey("questionRules")) {
+            List<Map<String, Object>> submitted = objectList(body, "questionRules");
+            if (submitted.isEmpty()) throw new ExamException(400, 40001, "question rules required");
+            int total = 0;
+            for (Map<String, Object> rule : submitted) {
+                validateEnum(rule, "type", TYPES);
+                total += intValue(rule.get("count"), 1, 100, 40001) * intValue(rule.get("scoreEach"), 1, 100, 40001);
+            }
+            int nextPass = body.containsKey("passScore") ? intValue(body.get("passScore"), 1, 10000, 40001) : template.passScore;
+            int nextObjective = body.containsKey("objectivePassScore") ? intValue(body.get("objectivePassScore"), 0, 10000, 40001) : template.objectivePassScore;
+            if (nextPass > total || nextObjective > total) throw new ExamException(400, 40001, "score threshold invalid");
+            template.questionRules = copyList(submitted);
+        }
+        if (body.containsKey("timeLimitMinutes")) template.timeLimitMinutes = intValue(body.get("timeLimitMinutes"), 15, 180, 40001);
+        if (body.containsKey("passScore")) template.passScore = intValue(body.get("passScore"), 1, 10000, 40001);
+        if (body.containsKey("objectivePassScore")) template.objectivePassScore = intValue(body.get("objectivePassScore"), 0, 10000, 40001);
+        if (body.containsKey("retakeCooldownHours")) template.retakeCooldownHours = intValue(body.get("retakeCooldownHours"), 0, 720, 40001);
+        if (body.containsKey("difficulty")) template.difficulty = validateEnum(body, "difficulty", DIFFICULTIES);
+        if (body.containsKey("serverType")) {
+            String serverType = string(body.get("serverType"));
+            template.serverType = (serverType == null || serverType.isBlank())
+                    ? null
+                    : validateEnum(body, "serverType", SERVER_TYPES);
+        }
+        if (body.containsKey("reviewDirection")) template.reviewDirection = validateEnum(body, "reviewDirection", DIRECTIONS);
         if ("PUBLISHED".equals(template.status)) {
             template.version++;
             template.status = "DRAFT";

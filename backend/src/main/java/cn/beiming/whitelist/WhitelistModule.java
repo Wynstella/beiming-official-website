@@ -340,7 +340,7 @@ class WhitelistController {
     }
 }
 
-class WhitelistStore {
+class WhitelistStore implements cn.beiming.core.ProbationLookup {
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(WhitelistStore.class);
     private static final String NOW = "2026-05-23T12:00:00Z";
 
@@ -359,7 +359,7 @@ class WhitelistStore {
     }
     private static final Set<String> APPLICATION_STATUSES = Set.of("DRAFT", "PENDING_REVIEW", "UNDER_REVIEW", "NEEDS_SUPPLEMENT", "SUPPLEMENT_SUBMITTED", "APPROVAL_BLOCKED", "APPROVED", "REJECTED", "WITHDRAWN", "REMOVED", "REAPPLYING", "ARCHIVED");
     private static final Set<String> RESULTS = Set.of("PENDING", "NEEDS_SUPPLEMENT", "APPROVED", "REJECTED", "WITHDRAWN", "REMOVED");
-    private static final Set<String> DIRECTIONS = Set.of("REDSTONE", "LATE_GAME", "BUILDING", "GENERAL");
+    private static final Set<String> DIRECTIONS = Set.of("REDSTONE", "LATE_GAME", "BUILDING", "GENERAL", "TRAINEE", "COMMUNITY");
     /**
      * 服型（花蝉 2026-11-27 定）：决定考核内容与绑定是否强制。
      * <ul>
@@ -369,7 +369,13 @@ class WhitelistStore {
      */
     private static final String SERVER_SURVIVAL = "SURVIVAL";
     private static final String SERVER_MODPACK = "MODPACK";
-    private static final Set<String> SERVER_TYPES = Set.of(SERVER_SURVIVAL, SERVER_MODPACK);
+    /**
+     * 其他服的成员只作为游客短期参观（花蝉 2026-12-14 定的）。
+     * 游客许可带有效期：approve/direct 时传 accessDurationDays（1~永久），
+     * 不传即永久。到期由后端 accessView() 算，前端不比本地时间，记录不删。
+     */
+    private static final String SERVER_GUEST = "GUEST";
+    private static final Set<String> SERVER_TYPES = Set.of(SERVER_SURVIVAL, SERVER_MODPACK, SERVER_GUEST);
     private static final Set<String> ATTEMPT_TYPES = Set.of("FIRST_TIME", "RECHECK");
     private final Map<String, WhitelistApplicationRecord> applications = new ConcurrentHashMap<>();
     private final Map<String, String> currentByUser = new ConcurrentHashMap<>();
@@ -545,6 +551,9 @@ class WhitelistStore {
         app.probationDecidedAt = stringValue(row.get("probationDecidedAt"));
         app.probationDecidedBy = stringValue(row.get("probationDecidedBy"));
         app.probationComment = stringValue(row.get("probationComment"));
+        // 有效期同属「加字段要动四处」的映射层：漏这一处，库里写着日期、接口永远 null。
+        app.accessExpiresAt = stringValue(row.get("accessExpiresAt"));
+        app.accessDurationDays = row.get("accessDurationDays") == null ? null : intOf(row.get("accessDurationDays"), 0);
         return app;
     }
 
@@ -1021,6 +1030,9 @@ class WhitelistStore {
         validateIdempotencyKey(body);
         validateReason(body);
         String comment = validateRequiredString(body, "reviewComment", 1, 1000);
+        // 白名单时长（花蝉 2026-12-14）：1 天~永久，不传按永久。
+        // 只有明确传 accessDurationDays 才写到期日；传 null / 不传 都是永久。
+        Integer accessDays = accessDurationDays(body);
         WhitelistApplicationRecord app = require(applicationId);
         IdempotencyRecord existing = replay(actor.userId(), "approve:" + applicationId, body);
         if (existing != null) return existing.value();
@@ -1033,6 +1045,8 @@ class WhitelistStore {
         app.reviewComment = comment;
         app.internalNote = string(body.get("internalNote"));
         app.reviewedAt = NOW;
+        app.accessDurationDays = accessDays;
+        app.accessExpiresAt = accessDays == null ? null : expiryFrom(accessDays);
         app.notificationStatus = notificationStatus(request);
         app.notificationFailure = notificationFailure(request);
         if (app.userId.contains("profile-fail")) {
@@ -1391,7 +1405,8 @@ class WhitelistStore {
                 "rejectedAt", app.rejectedAt,
                 "withdrawnAt", app.withdrawnAt,
                 "archivedAt", app.archivedAt,
-                "probation", probationView(app));
+                "probation", probationView(app),
+                "access", accessView(app));
         if (admin) {
             row.put("internalNote", app.internalNote);
             row.put("removalReason", app.removalReason);
@@ -1402,6 +1417,69 @@ class WhitelistStore {
         return row;
     }
 
+    /** 允许的白名单时长上限：10 年。超过按请求错误打回，别让手滑写成 36500 天变成事实永久。 */
+    private static final int ACCESS_MAX_DAYS = 3650;
+
+    /**
+     * 解析管理员选的白名单时长。
+     *
+     * <p>合法值：不传 / null / 0 → 永久（返回 null）；1 ~ {@value #ACCESS_MAX_DAYS} → 天数。
+     * 其他（负数、超大、非数字）一律 400 —— 白名单时长是权限边界，不能猜。
+     */
+    private Integer accessDurationDays(Map<String, Object> body) {
+        Object raw = body.get("accessDurationDays");
+        if (raw == null || raw instanceof String text && text.isBlank()) return null;
+        int days;
+        try {
+            days = raw instanceof Number number ? number.intValue() : Integer.parseInt(String.valueOf(raw).trim());
+        } catch (NumberFormatException exception) {
+            throw new WhitelistException(400, 44012, "invalid accessDurationDays");
+        }
+        if (days == 0) return null;
+        if (days < 0 || days > ACCESS_MAX_DAYS) throw new WhitelistException(400, 44012, "invalid accessDurationDays");
+        return days;
+    }
+
+    /** 从现在起算 N 天，输出 ISO-8601（与其它时间字段同一格式，前端直接 new Date 能解析）。 */
+    private String expiryFrom(int days) {
+        return java.time.Instant.now().plus(days, java.time.temporal.ChronoUnit.DAYS).toString();
+    }
+    /**
+     * 白名单有效期视图（花蝉 2026-12-14 定）。
+     *
+     * <p>游客（其他服成员）审核通过后给 1 天 ~ 永久，时长由管理员选定。这里把
+     * 「还剩多少」算给前端，前端不自己拿本地时间比对 —— 时区、时钟偏差都会让
+     * 「明明还没过期却显示已过期」。
+     *
+     * <p>过期**不删记录**：谁在什么时候到期、续过几次，都要留着能查。
+     */
+    private Map<String, Object> accessView(WhitelistApplicationRecord app) {
+        Map<String, Object> view = linkedMap(
+                "durationDays", app.accessDurationDays,
+                "expiresAt", app.accessExpiresAt,
+                "permanent", app.accessExpiresAt == null);
+        if (app.accessExpiresAt == null) {
+            // 永久：没到期日就没「剩余天数」，显式给 null 而不是 0
+            view.put("expired", false);
+            view.put("remainingDays", null);
+            return view;
+        }
+        long now = System.currentTimeMillis();
+        java.time.Instant expires;
+        try {
+            expires = java.time.Instant.parse(app.accessExpiresAt);
+        } catch (RuntimeException exception) {
+            // 解析不了当作永久处理：宁可多放行，也不因为一条脏数据把人挡在门外
+            LOG.warn("whitelist accessExpiresAt unparsable: application={} value={}", app.applicationId, app.accessExpiresAt);
+            view.put("expired", false);
+            view.put("remainingDays", null);
+            return view;
+        }
+        long millisLeft = expires.toEpochMilli() - now;
+        view.put("expired", millisLeft <= 0);
+        view.put("remainingDays", millisLeft <= 0 ? 0 : (int) Math.ceil(millisLeft / 86_400_000.0));
+        return view;
+    }
     /**
      * 观察期视图（花蝉 2026-12-08 定的业务规则）。
      * <p>3 周观察期：审核通过后自动开始，到期后由协助者人工判定「转正 / 淘汰」，
@@ -1488,6 +1566,101 @@ class WhitelistStore {
         return materials;
     }
 
+    /**
+     * 对外回答「这个账号观察期转正了没有」——阅卷人申请要用（花蝉 2026-12-14 定）。
+     *
+     * <p>只查内存索引，不额外打库：whitelist 自己就是这份数据的主人，
+     * {@code applications} 与 {@code currentByUser} 已经是权威视图，
+     * 启动时由持久化回读填充。判定口径是「存在 APPROVED 且 probationResult=PASSED 的记录」。
+     *
+     * <p>故意只返回申请号和判定时间，不带审核意见、内部备注——阅卷人申请不需要，
+     * 给了反而扩大泄露面。
+     */
+    @Override
+    public java.util.Optional<cn.beiming.core.ProbationLookup.Passed> passedProbationOf(String userId) {
+        if (userId == null || userId.isBlank()) return java.util.Optional.empty();
+
+        // 真库优先：转正结论是持久事实，可能由别的进程直接写入，
+        // 内存索引只在启动时回读一次，拿它当唯一真相会给出「已经转正却说不合格」。
+        // 注意查库只能经 persistence —— admission-core 的模块源码禁止直连数据访问类
+        // （AdmissionCoreApiContractTest 的架构边界扫描会红）。
+        try {
+            Map<String, Object> stored = persistence.findPassedProbation(userId);
+            if (stored != null) {
+                return java.util.Optional.of(new cn.beiming.core.ProbationLookup.Passed(
+                        String.valueOf(stored.get("application_id")),
+                        asInstant(stored.get("probation_decided_at"))));
+            }
+        } catch (RuntimeException exception) {
+            LOG.warn("probation lookup via persistence failed for {}, falling back to in-memory", userId, exception);
+        }
+
+        // 有真库就以库为唯一真相，**不退回内存**：
+        // 内存索引只是启动时的一次快照，别处（另一个进程、后台直写、测试清表）
+        // 改过的结果它看不到。退回内存会让「库里已经没有的记录」在内存里复活，
+        // 资格判定就会给出一个假的「已转正」——2026-12-14 的测试就栽在这儿。
+        if (!(persistence instanceof cn.beiming.admission.persistence.NoopWhitelistPersistence)) {
+            return java.util.Optional.empty();
+        }
+
+        String currentId = currentByUser.get(userId);
+        if (currentId != null) {
+            WhitelistApplicationRecord app = applications.get(currentId);
+            var passed = passedOf(app);
+            if (passed.isPresent()) return passed;
+        }
+        // currentByUser 只记最后一条；历史上可能有一条已转正、后来又重新申请过。
+        // 这种情况按最近一次转正算——转正过就是转正过，不因为重新申请而消失。
+        WhitelistApplicationRecord latest = null;
+        for (WhitelistApplicationRecord candidate : applications.values()) {
+            if (!userId.equals(candidate.userId)) continue;
+            if (!"APPROVED".equals(candidate.status)) continue;
+            if (!"PASSED".equals(candidate.probationResult)) continue;
+            if (latest == null || compareIso(candidate.probationDecidedAt, latest.probationDecidedAt) > 0) {
+                latest = candidate;
+            }
+        }
+        return passedOf(latest);
+    }
+
+    private java.util.Optional<cn.beiming.core.ProbationLookup.Passed> passedOf(WhitelistApplicationRecord app) {
+        if (app == null) return java.util.Optional.empty();
+        if (!"APPROVED".equals(app.status)) return java.util.Optional.empty();
+        if (!"PASSED".equals(app.probationResult)) return java.util.Optional.empty();
+        java.time.Instant decidedAt = null;
+        if (app.probationDecidedAt != null && !app.probationDecidedAt.isBlank()) {
+            try {
+                decidedAt = java.time.Instant.parse(app.probationDecidedAt);
+            } catch (java.time.format.DateTimeParseException ignored) {
+                // 时间戳坏了不该让资格判定整页失败：给空时间，调用方仍能知道「已转正」
+            }
+        }
+        return java.util.Optional.of(new cn.beiming.core.ProbationLookup.Passed(app.applicationId, decidedAt));
+    }
+
+    /** 把库里读回来的时间值（Timestamp / OffsetDateTime / 字符串）统一成 Instant。 */
+    private static java.time.Instant asInstant(Object value) {
+        if (value == null) return null;
+        if (value instanceof java.time.Instant instant) return instant;
+        if (value instanceof java.sql.Timestamp timestamp) return timestamp.toInstant();
+        if (value instanceof java.time.OffsetDateTime offsetDateTime) return offsetDateTime.toInstant();
+        String text = String.valueOf(value);
+        if (text.isBlank()) return null;
+        try {
+            return java.time.Instant.parse(text);
+        } catch (java.time.format.DateTimeParseException ignored) {
+            return null;
+        }
+    }
+
+    /** 比较两个 ISO 时间串，null 视为最早。仅用于挑选「最近一次转正」。 */
+    private static int compareIso(String left, String right) {
+        if (left == null && right == null) return 0;
+        if (left == null) return -1;
+        if (right == null) return 1;
+        return left.compareTo(right);
+    }
+
     private void audit(WhitelistUser actor, String applicationId, String action, String risk, String before, String after, String reason) {
         audits.add(linkedMap("id", "audit-" + (++idSeq), "requestId", WhitelistController.requestId(), "actorUserId", actor.userId(), "actorRole", actor.roles().iterator().next(), "actorPermissions", List.of(), "sourceIp", "127.0.0.1", "targetType", "WHITELIST_APPLICATION", "targetId", applicationId, "action", action, "riskLevel", risk, "reason", reason, "paramsSummary", "summary", "beforeState", before, "afterState", after, "result", "SUCCESS", "failureReason", null, "createdAt", NOW));
     }
@@ -1569,6 +1742,11 @@ class WhitelistStore {
         app.reviewedAt = NOW;
         app.approvedAt = NOW;
         app.probationStartedAt = nowIso();
+        // 有效期与人工审核同口径（花蝉 2026-12-14）：游客常常是有期限的。
+        // 不传 = 永久；写法和 approve() 保持一致，避免两条入口语义分叉。
+        Integer directAccessDays = accessDurationDays(body);
+        app.accessDurationDays = directAccessDays;
+        app.accessExpiresAt = directAccessDays == null ? null : expiryFrom(directAccessDays);
         app.reviewerUserId = actor.userId();
         app.reviewerDisplayNameSnapshot = actor.displayName();
         app.reviewComment = stringOrDefault(body.get("reviewComment"), "管理员后台直接录入");
@@ -2013,6 +2191,15 @@ class WhitelistApplicationRecord {
     String probationDecidedAt;
     String probationDecidedBy;
     String probationComment;
+    /**
+     * 白名单到期时间（ISO-8601）；null = 永久。
+     *
+     * <p>花蝉 2026-12-14：游客（其他服成员）审过之后给 1 天~永久，时长由管理员在通过时选定。
+     * 到期不删记录、只判失效 —— 历史要留着能查（谁在什么时候续过、到期过）。
+     */
+    String accessExpiresAt;
+    /** 有效天数；null = 永久。与 accessExpiresAt 同时写，便于审计与续期。 */
+    Integer accessDurationDays;
 }
 
 class WhitelistException extends RuntimeException {

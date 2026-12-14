@@ -65,6 +65,27 @@ public class WhitelistPostgresPersistence implements WhitelistPersistence {
         insertRequestLog(request, actorUserId, responseCode);
     }
 
+    /**
+     * 查该账号最近一次「观察期已转正」的白名单记录，给阅卷人资格判定用。
+     *
+     * <p>只取两列：申请号与转正判定时间。审核意见、内部备注概不返回——
+     * 阅卷人申请只需要「有没有转正」这个事实。
+     */
+    @Override
+    public Map<String, Object> findPassedProbation(String userId) {
+        if (userId == null || userId.isBlank()) return null;
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT application_id, probation_decided_at
+                  FROM whitelist_applications
+                 WHERE user_id = ?
+                   AND status = 'APPROVED'
+                   AND probation_result = 'PASSED'
+                 ORDER BY probation_decided_at DESC NULLS LAST
+                 LIMIT 1
+                """, userId);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
     @Override
     public List<Map<String, Object>> loadApplications() {
         List<Map<String, Object>> rows = jdbc.queryForList("""
@@ -83,7 +104,9 @@ public class WhitelistPostgresPersistence implements WhitelistPersistence {
                        to_char(probation_started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS probation_started_at,
                        probation_result,
                        to_char(probation_decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS probation_decided_at,
-                       probation_decided_by, probation_comment
+                       probation_decided_by, probation_comment,
+                       to_char(access_expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS access_expires_at,
+                       access_duration_days
                   FROM whitelist_applications
                  ORDER BY created_at
                 """);
@@ -134,6 +157,8 @@ public class WhitelistPostgresPersistence implements WhitelistPersistence {
             app.put("probationDecidedAt", stringOf(row.get("probation_decided_at")));
             app.put("probationDecidedBy", row.get("probation_decided_by"));
             app.put("probationComment", row.get("probation_comment"));
+            app.put("accessExpiresAt", stringOf(row.get("access_expires_at")));
+            app.put("accessDurationDays", row.get("access_duration_days"));
             applications.add(app);
         }
         return applications;
@@ -168,8 +193,8 @@ public class WhitelistPostgresPersistence implements WhitelistPersistence {
 
     private void upsertApplication(Map<String, Object> app) {
         jdbc.update("""
-                INSERT INTO whitelist_applications(id, application_id, exam_session_id, onboarding_application_id, exam_handoff_version, onboarding_handoff_version, user_id, display_name_snapshot, minecraft_binding_snapshot, review_direction, server_type, qq_group_nickname, attempt_type, status, result, materials_payload, score_summary, exam_passed_at, reviewer_user_id, reviewer_display_name_snapshot, review_comment, internal_note, supplement_request, profile_activation, attendance_handoff, notification_status, notification_failure, removed_at, removed_by, removal_reason, reapply_required, next_exam_attempt_type, created_at, updated_at, submitted_at, reviewed_at, approved_at, rejected_at, withdrawn_at, archived_at, probation_started_at, probation_result, probation_decided_at, probation_decided_by, probation_comment)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), CAST(? AS jsonb), ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO whitelist_applications(id, application_id, exam_session_id, onboarding_application_id, exam_handoff_version, onboarding_handoff_version, user_id, display_name_snapshot, minecraft_binding_snapshot, review_direction, server_type, qq_group_nickname, attempt_type, status, result, materials_payload, score_summary, exam_passed_at, reviewer_user_id, reviewer_display_name_snapshot, review_comment, internal_note, supplement_request, profile_activation, attendance_handoff, notification_status, notification_failure, removed_at, removed_by, removal_reason, reapply_required, next_exam_attempt_type, created_at, updated_at, submitted_at, reviewed_at, approved_at, rejected_at, withdrawn_at, archived_at, probation_started_at, probation_result, probation_decided_at, probation_decided_by, probation_comment, access_expires_at, access_duration_days)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), CAST(? AS jsonb), ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (application_id) DO UPDATE SET
                     status = EXCLUDED.status,
                     result = EXCLUDED.result,
@@ -201,7 +226,9 @@ public class WhitelistPostgresPersistence implements WhitelistPersistence {
                     probation_result = EXCLUDED.probation_result,
                     probation_decided_at = EXCLUDED.probation_decided_at,
                     probation_decided_by = EXCLUDED.probation_decided_by,
-                    probation_comment = EXCLUDED.probation_comment
+                    probation_comment = EXCLUDED.probation_comment,
+                    access_expires_at = EXCLUDED.access_expires_at,
+                    access_duration_days = EXCLUDED.access_duration_days
                 """, UUID.randomUUID(), text(app, "applicationId"), text(app, "examSessionId"), text(app, "onboardingApplicationId"),
                 intValue(app.get("examHandoffVersion"), 1), intValue(app.get("onboardingHandoffVersion"), 1), text(app, "userId"), text(app, "displayNameSnapshot"),
                 json(app.get("minecraftBindingSnapshot")), text(app, "reviewDirection"), text(app, "serverType"), text(app, "qqGroupNickname"), text(app, "attemptType"), text(app, "status"), text(app, "result"),
@@ -211,7 +238,8 @@ public class WhitelistPostgresPersistence implements WhitelistPersistence {
                 Boolean.TRUE.equals(app.get("reapplyRequired")), text(app, "nextExamAttemptType"), ts(text(app, "createdAt")), ts(text(app, "updatedAt")),
                 ts(text(app, "submittedAt")), ts(text(app, "reviewedAt")), ts(text(app, "approvedAt")), ts(text(app, "rejectedAt")), ts(text(app, "withdrawnAt")), ts(text(app, "archivedAt")),
                 ts(text(app, "probationStartedAt")), text(app, "probationResult"),
-                ts(text(app, "probationDecidedAt")), text(app, "probationDecidedBy"), text(app, "probationComment"));
+                ts(text(app, "probationDecidedAt")), text(app, "probationDecidedBy"), text(app, "probationComment"),
+                ts(text(app, "accessExpiresAt")), app.get("accessDurationDays") == null ? null : intValue(app.get("accessDurationDays"), 0));
     }
 
     private void insertStateEvent(HttpServletRequest request, String actorUserId, String applicationId, String action, String beforeStatus, String afterStatus, String reason, Map<String, Object> payload) {
