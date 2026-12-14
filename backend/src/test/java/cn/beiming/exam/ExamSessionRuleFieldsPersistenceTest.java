@@ -200,6 +200,83 @@ class ExamSessionRuleFieldsPersistenceTest {
                 .isEqualTo("连续两次未达及格线");
     }
 
+    @Test
+    @DisplayName("EXAM-PERSIST-007 考生看自己的场次：serverType 恒为 null，只有键没有值")
+    void studentViewHidesServerType() throws Exception {
+        String sessionId = "exam-rule-student";
+        // userId 用 "user"：stub token user-token 解析出的就是这个人，/me/sessions 才查得到这条。
+        seedSession(sessionId, true, "SURVIVAL", "user");
+        refreshStore();
+
+        String body = mvc.perform(get("/api/v1/exams/me/sessions")
+                        .header("Authorization", "Bearer user-token")
+                        .param("pageSize", "100"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        JsonNode item = null;
+        for (JsonNode candidate : json.readTree(body).path("data").path("items")) {
+            if (sessionId.equals(candidate.path("sessionId").asText())) item = candidate;
+        }
+        assertThat(item).as("考生列表里必须能拿到自己的场次；响应=" + body).isNotNull();
+        // 花蝉 2026-12-14 定：serverType 与 qualificationRevocation 同一口径，只给 ADMIN/OWNER。
+        // 键保留（前端类型里有这个字段，缺键会让结构校验报错），值必须为 null。
+        assertThat(item.has("serverType")).as("键要留着，前端 ExamSessionView 声明了这个字段").isTrue();
+        assertThat(item.get("serverType").isNull())
+                .as("库里是 SURVIVAL，考生视图必须是 null —— 服型能反推卷面构成")
+                .isTrue();
+        assertThat(item.get("qualificationRevocation").isNull())
+                .as("考生本来就看不到撤销块，这条是和 serverType 一起锁住的对照项")
+                .isTrue();
+    }
+
+    @Test
+    @DisplayName("EXAM-PERSIST-008 HELPER 能看场次列表，但看不到撤销块和服型")
+    void helperSeesListButNotRevocation() throws Exception {
+        String sessionId = "exam-rule-helper";
+        seedSession(sessionId);
+        refreshStore();
+
+        String body = mvc.perform(get("/api/v1/exams/admin/sessions")
+                        .header("Authorization", "Bearer helper-token")
+                        .param("pageSize", "100"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        JsonNode item = null;
+        for (JsonNode candidate : json.readTree(body).path("data").path("items")) {
+            if (sessionId.equals(candidate.path("sessionId").asText())) item = candidate;
+        }
+        assertThat(item).as("HELPER 有权看场次列表（requireAny 里含 HELPER）").isNotNull();
+        // 判断依据：HELPER 能阅卷但不能放行重考/剔除资格（那两个只给 ADMIN/OWNER），
+        // 撤销块回答的是「这人为什么在重考」，属于操作凭据，帮助者不该看到。
+        assertThat(item.get("qualificationRevocation").isNull())
+                .as("HELPER 不该看到撤销块 —— 花蝉 2026-12-14 确认的口径")
+                .isTrue();
+        assertThat(item.get("serverType").isNull())
+                .as("serverType 跟着 admin 标志走，HELPER 也是 null")
+                .isTrue();
+    }
+
+    @Test
+    @DisplayName("EXAM-PERSIST-009 管理员详情视图仍能看到 serverType（屏蔽不能屏蔽过头）")
+    void adminDetailStillSeesServerType() throws Exception {
+        String sessionId = "exam-rule-admindetail";
+        seedSession(sessionId);
+        refreshStore();
+
+        String body = mvc.perform(get("/api/v1/exams/admin/sessions/" + sessionId)
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        JsonNode data = json.readTree(body).path("data");
+        assertThat(data.get("serverType").asText())
+                .as("管理员详情必须仍是真实服型；屏蔽只针对考生与 HELPER")
+                .isEqualTo("SURVIVAL");
+        assertThat(data.get("qualificationRevocation").isNull()).isFalse();
+    }
+
     // ── 辅助 ──
 
     /**
@@ -273,6 +350,10 @@ class ExamSessionRuleFieldsPersistenceTest {
     }
 
     private void seedSession(String sessionId, boolean withRevocation, String serverType) throws Exception {
+        seedSession(sessionId, withRevocation, serverType, "usr_rule_" + sessionId);
+    }
+
+    private void seedSession(String sessionId, boolean withRevocation, String serverType, String userId) throws Exception {
         try (Connection conn = connect();
              PreparedStatement ps = conn.prepareStatement(
                      "INSERT INTO exam_sessions("
@@ -287,7 +368,7 @@ class ExamSessionRuleFieldsPersistenceTest {
             ps.setString(2, sessionId);
             ps.setString(3, "app-" + sessionId);
             ps.setInt(4, 1);
-            ps.setString(5, "usr_rule_" + sessionId);
+            ps.setString(5, userId);
             ps.setString(6, "规则字段走查");
             ps.setString(7, "{\"source\":\"MANUAL_VERIFICATION\",\"minecraftId\":\"RuleUser\"}");
             ps.setString(8, "REDSTONE");
