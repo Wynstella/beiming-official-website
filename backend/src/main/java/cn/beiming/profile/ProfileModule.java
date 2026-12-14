@@ -45,6 +45,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -99,7 +100,8 @@ class ProfileController {
     }
 
     @GetMapping("/members/{memberId}")
-    ResponseEntity<Map<String, Object>> publicMember(@PathVariable String memberId) {
+    ResponseEntity<Map<String, Object>> publicMember(@PathVariable String memberId,
+                                                     @RequestHeader(value = "Authorization", required = false) String authorization) {
         Map<String, Object> detail = store.publicMember(memberId);
         // 2026-12-09 花蝉：正在玩哪个服也对别人可见，用来找人。
         // 只查这一张档案，不扩大成列表查询 —— 列表翻 20 个人不能变成 20 条 SQL。
@@ -108,7 +110,31 @@ class ProfileController {
             Map<String, Object> playView = playSessions.view(userId, 1, 1);
             detail.put("playingNow", ((Map<?, ?>) playView.get("summary")).get("playingNow"));
         }
+        // 「能不能给这个人发私信」由服务端定，前端只管按这个布尔画按钮（2026-12-14）。
+        // 判定条件集中在这里一处：已登录 && 目标确实有账号 && 不是自己。
+        // 前端不做这一步的理由：规则分散到两端就一定漏 —— 今天下午的 500 就是同一个病
+        // （错误在最外层兜底被吞掉、日志一片干净），不允许再出现「规则只活在某一个视图里」。
+        detail.put("canMessage", viewerCanMessage(authorization, userId));
         return ok(detail);
+    }
+
+    /**
+     * 成员主页要不要显示「发私信」（2026-12-14）。
+     *
+     * <p>三个条件缺一不可：访问者带着有效会话、这名成员确实有账号（{@code userId != null}）、
+     * 且不是访问者自己。匿名的公开访问一律 {@code false} —— 按钮点了也是 401，
+     * 与其让前端弹错误不如一开始就不给。
+     *
+     * <p>刻意**不**在这里判断目标是否 {@code PENDING_PROFILE}：那种账号虽然没有公开主页，
+     * 但真实存在、能收私信（管理员联络新注册用户要走这条路），拦掉反而制造死角。
+     */
+    private boolean viewerCanMessage(String authorization, String targetUserId) {
+        if (targetUserId == null) {
+            return false;
+        }
+        return auth.optionalCurrentUser(authorization)
+                .map(viewer -> !viewer.userId.equals(targetUserId))
+                .orElse(false);
     }
 
     /**
@@ -559,6 +585,23 @@ class ProfileEvidenceConfig {
     @Bean
     cn.beiming.core.MemberLookup memberLookup(ProfileStore store) {
         return userId -> java.util.Optional.ofNullable(store.memberIdByUserId(userId));
+    }
+
+    /**
+     * 成员号 → 账号 id 的只读查询（2026-12-14）。
+     *
+     * <p>给 DM 的「从成员主页发私信」用：公开详情不下发 {@code userId}，
+     * 前端只有 {@code memberId}，而建会话只认 {@code usr_}。翻不到就是没有这个成员档案，
+     * 由调用方返回 404，不能把陌生字符串当账号用。
+     *
+     * <p>走静态持有者而不是 bean：这是后序模块查前序模块，与显示名那边同一个形状，
+     * 理由见 {@link cn.beiming.core.MemberAccountHolder}。
+     */
+    @Bean
+    Object memberAccountInstaller(ProfileStore store) {
+        cn.beiming.core.MemberAccountHolder.install(
+                memberId -> java.util.Optional.ofNullable(store.userIdOf(memberId)));
+        return new Object();
     }
 
 
@@ -1307,6 +1350,25 @@ class ProfileAuthContextProvider {
             return requireGatewayContext(request, gatewayRequestId);
         }
         return requireCurrent(request.getHeader("Authorization"));
+    }
+
+    /**
+     * 可选会话解析（2026-12-14）：没头、格式错、过期、下游不可用统统返回 empty，不抛异常。
+     *
+     * <p>给「匿名也能访问、但登录后行为不同」的端点用 —— 目前只有公开成员详情要算
+     * {@code canMessage}。单独写一个而不是让调用方 try/catch：{@link #requireCurrent(String)}
+     * 抛的 {@code ApiException} 有 41000/41003/46200 三种语义，逐个捕获会把
+     * 「哪个失败该被当成匿名」这件事散到每个端点里去。
+     */
+    Optional<AuthUser> optionalCurrentUser(String authorization) {
+        if (authorization == null || authorization.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(requireCurrent(authorization));
+        } catch (ApiException exception) {
+            return Optional.empty();
+        }
     }
 
     AuthUser requireCurrent(String authorization) {

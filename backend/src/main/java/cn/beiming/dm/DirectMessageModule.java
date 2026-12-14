@@ -39,6 +39,8 @@ public class DirectMessageModule {
     private final AuthSessionResolver sessions;
     private final DmPersistence persistence;
     // 显示名走 core 的静态持有者，不注入任何 bean —— 见 AccountDisplayNameHolder 的注释。
+    // 成员号 → 账号 id 同理走 MemberAccountHolder：后序查前序一律持有者，
+    // 别试 ObjectProvider（2026-12-14 那次就是栽在这里，容器成环连挂四轮）。
 
     private final Map<String, DmConversation> conversations = new LinkedHashMap<>();
     private final Map<String, List<DmMessage>> messages = new LinkedHashMap<>();
@@ -53,6 +55,41 @@ public class DirectMessageModule {
     /** 显示名兜底查询：查不到返回 null，调用方自己决定怎么显示。 */
     private String displayNameOf(String userId) {
         return cn.beiming.core.AccountDisplayNameHolder.displayNameOf(userId);
+    }
+
+    /**
+     * 把建会话的目标换算成一个**确实存在的**账号 id（2026-12-14）。
+     *
+     * <p>以前这里只读 {@code targetUserId} 且不校验存在性：随手传个
+     * {@code mem_xxx} 也能 200 + created，凭空造出一条双方都不存在的脏会话
+     * （当天实测复现过，已清库）。所以两步都要做：
+     *
+     * <ol>
+     *   <li>只给 {@code memberId} 时，先经 {@link cn.beiming.core.MemberAccountHolder}
+     *       翻成 {@code userId}；翻不到 = 没有这个成员档案 → 404。</li>
+     *   <li>不管哪种入参，最后都用显示名持有者回查一次账号：查不到 = 账号不存在 → 404。
+     *       这一步挡的是「瞎编一串 usr_xxx」。回查用显示名而不是新增一个存在性接口，
+     *       是因为它已经在 auth 侧接的是 {@code auth_users} 直查，语义正好是「这号还在不在」。</li>
+     * </ol>
+     *
+     * <p>刻意**不**拒绝 {@code PENDING_PROFILE}（还没建档的新账号）：他虽然没有公开主页，
+     * 但确实是注册过的真人，拦掉会让「管理员私信新用户」变成不可能。
+     */
+    private String resolveTarget(String targetUserId, String memberId) {
+        String resolved = null;
+        if (targetUserId != null && !targetUserId.isBlank()) {
+            resolved = targetUserId.trim();
+        } else if (memberId != null && !memberId.isBlank()) {
+            resolved = cn.beiming.core.MemberAccountHolder.userIdOfMember(memberId.trim())
+                    .orElseThrow(() -> new DmException(HttpStatus.NOT_FOUND, 49401, "member not found"));
+        }
+        if (resolved == null) {
+            throw new DmException(HttpStatus.BAD_REQUEST, 40001, "targetUserId or memberId is required");
+        }
+        if (displayNameOf(resolved) == null) {
+            throw new DmException(HttpStatus.NOT_FOUND, 49401, "target user not found");
+        }
+        return resolved;
     }
 
     // ── 端点 ──────────────────────────────────────────────────────────────
@@ -87,10 +124,10 @@ public class DirectMessageModule {
     public ResponseEntity<Map<String, Object>> open(@RequestHeader(value = "Authorization", required = false) String authorization,
                                                     @RequestBody(required = false) Map<String, Object> body) {
         AuthSessionResolver.ResolvedSession me = require(authorization);
-        String target = text(body, "targetUserId");
-        if (target == null || target.isBlank()) {
-            throw new DmException(HttpStatus.BAD_REQUEST, 40001, "targetUserId is required");
-        }
+        // 两种入参：内部主键 targetUserId（usr_xxx），或公开编号 memberId（mem_xxx）。
+        // 公开成员详情按隐私契约不下发 userId，前端从成员主页发私信时手里只有 memberId，
+        // 所以这里必须能收 —— 但只收「查得到账号」的，见下面的 resolveTarget。
+        String target = resolveTarget(text(body, "targetUserId"), text(body, "memberId"));
         if (target.equals(me.userId())) {
             throw new DmException(HttpStatus.BAD_REQUEST, 40001, "cannot message yourself");
         }

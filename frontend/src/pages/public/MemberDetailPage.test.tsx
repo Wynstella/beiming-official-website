@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { MemoryRouter, Routes, Route } from 'react-router-dom'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 
 const detail = {
   memberId: 'member-1',
@@ -131,5 +131,63 @@ describe('成员详情页 · 档案管理入口与统计', () => {
     renderPage()
     await screen.findByText('落影')
     expect(screen.queryByText('编辑档案')).toBeNull()
+  })
+})
+
+/**
+ * 「发私信」按钮只认后端那个布尔（2026-12-14）。
+ *
+ * 特意让登录状态和 canMessage 反着来：页面已登录但 canMessage=false（比如看的是自己），
+ * 按钮就不能出现。如果哪天有人改成「登录了就显示」，这几条会立刻红。
+ */
+describe('成员详情页 · 发私信按钮只认 canMessage', () => {
+  beforeEach(() => {
+    getMemberDetail.mockClear()
+    useAuthStore.setState({ token: null, user: null, isAuthenticated: false })
+  })
+
+  it('canMessage=true 时出现按钮，点击跳到带 peer 的私信页', async () => {
+    getMemberDetail.mockImplementation(async () => ({ ...detail, canMessage: true }))
+    // 直接在落地页把 search 打出来：验的是「带上 peer=memberId」，
+    // MessagesPage 靠这个参数去开会话，参数丢了等于点进去空空如也。
+    function MessagesProbe() {
+      const location = useLocation()
+      return <p>私信页 {location.search}</p>
+    }
+    render(
+      <MemoryRouter initialEntries={['/members/member-1']}>
+        <Routes>
+          <Route path="/members/:memberId" element={<MemberDetailPage />} />
+          <Route path="/me/messages" element={<MessagesProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    const button = await screen.findByRole('button', { name: '发私信' })
+    fireEvent.click(button)
+    expect(await screen.findByText(/peer=member-1/)).toBeInTheDocument()
+  })
+
+  it('canMessage=false 时已登录也不出现按钮', async () => {
+    getMemberDetail.mockImplementation(async () => ({ ...detail, canMessage: false }))
+    useAuthStore.setState({
+      token: 't',
+      isAuthenticated: true,
+      user: { userId: 'u-9', username: 'me', displayName: '本人', role: 'USER', permissions: [] } as never,
+    })
+    renderPage()
+    await screen.findByText('落影')
+    expect(screen.queryByRole('button', { name: '发私信' })).toBeNull()
+  })
+
+  it('后端没给这个字段时不显示按钮（缺键不等于可以发）', async () => {
+    getMemberDetail.mockImplementation(async () => detail)
+    useAuthStore.setState({
+      token: 't',
+      isAuthenticated: true,
+      user: { userId: 'u-9', username: 'me', displayName: '本人', role: 'USER', permissions: [] } as never,
+    })
+    renderPage()
+    await screen.findByText('落影')
+    expect(screen.queryByRole('button', { name: '发私信' })).toBeNull()
   })
 })

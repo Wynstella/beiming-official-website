@@ -229,6 +229,52 @@ abstract class BusinessCoreProfileContractCases {
         performJson(get("/api/v1/profile/members/" + store.memberIdByUserId("removed_member")), 409, 43213);
     }
 
+    /**
+     * 成员详情下发 `canMessage`（2026-12-14）。
+     *
+     * <p>为什么要在后端判：公开详情按隐私契约不下发 `userId`，前端拿不到「是不是自己」的依据；
+     * 让前端自己拼「登录了没有 / 是不是本人」，规则就分成两套，将来一定一边改一边漏。
+     * 所以只给一个布尔，前端照它画按钮。
+     *
+     * <p>三条口径缺一不可：匿名 false（点了也是 401，不如不给）、登录看别人 true、看自己 false。
+     */
+    @Test
+    @DisplayName("PROF-PUB-DETAIL canMessage：匿名 false / 登录看别人 true / 登录看自己 false")
+    void publicDetailExposesCanMessage() throws Exception {
+        String memberId = store.memberIdByUserId("active_member");
+
+        JsonNode anonymous = performJson(get("/api/v1/profile/members/" + memberId), 200);
+        assertThat(anonymous.at("/data/canMessage").isBoolean())
+                .as("匿名访问也必须带这个键：缺键前端分不清「不能发」和「后端没实现」")
+                .isTrue();
+        assertThat(anonymous.at("/data/canMessage").asBoolean())
+                .as("匿名不该出现发私信按钮 —— 点了也只会被 401 拦回登录页")
+                .isFalse();
+        // 隐私边界：加了 canMessage 也不能把 userId 顺出来。
+        assertThat(anonymous.at("/data").has("userId"))
+                .as("公开详情不得下发 userId，canMessage 是替前端算的，不是把主键换个地方给")
+                .isFalse();
+
+        JsonNode other = performJson(get("/api/v1/profile/members/" + memberId)
+                .header("Authorization", bearer("user-token")), 200);
+        assertThat(other.at("/data/canMessage").asBoolean())
+                .as("登录的 user 看 active_member，应该能发私信")
+                .isTrue();
+
+        JsonNode self = performJson(get("/api/v1/profile/members/" + memberId)
+                .header("Authorization", bearer("active-member-token")), 200);
+        assertThat(self.at("/data/canMessage").asBoolean())
+                .as("看自己的档案不该出现「发私信」—— 自己给自己发私信会被 400 拒掉")
+                .isFalse();
+
+        // 无效 token 当成匿名：宁可让按钮消失，也不要给一个必然失败的按钮。
+        JsonNode invalid = performJson(get("/api/v1/profile/members/" + memberId)
+                .header("Authorization", "Bearer expired-token"), 200);
+        assertThat(invalid.at("/data/canMessage").asBoolean())
+                .as("token 失效时按匿名处理，不能 401 也不能 true")
+                .isFalse();
+    }
+
     @Test
     @DisplayName("PROF-ME and PROF-AUTH cover current user profile and auth context failures")
     void currentUserAndAuthContextContract() throws Exception {

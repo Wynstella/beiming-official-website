@@ -9,7 +9,7 @@
  * 在后端按 `publicVisible` 过滤过，前端不再筛一遍 —— 两边都筛容易一边改了另一边忘。
  */
 import { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { BackNav } from '../../components/content/BackNav'
 import { PageLayout } from '../../components/layout/PageLayout'
 import { LoadingState } from '../../components/feedback/LoadingState'
@@ -76,6 +76,14 @@ interface MemberDetailView {
     milestones?: number
     memberSinceDays?: number
   } | null
+  /**
+   * 能不能给这个人发私信，由后端算好（2026-12-14）。
+   *
+   * 判定条件在服务端一处：已登录 && 这人确实有账号 && 不是自己。
+   * 前端**不许**自己拼「登录了没有 / 是不是本人」—— 公开详情不下发 userId，
+   * 压根拿不到判断依据；两边各拼一套必然一边改一边漏。
+   */
+  canMessage?: boolean
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -122,6 +130,7 @@ function FactRow({ label, children }: { label: string; children: React.ReactNode
 
 export function MemberDetailPage() {
   const { memberId } = useParams<{ memberId: string }>()
+  const navigate = useNavigate()
   const { data, loading, error, run } = useRequest<MemberDetailView>()
 
   useEffect(() => {
@@ -183,6 +192,15 @@ export function MemberDetailPage() {
                   )}
                 </div>
               </div>
+              {member.canMessage === true && (
+                <button
+                  type="button"
+                  onClick={() => navigate(`${ROUTES.MESSAGES}?peer=${encodeURIComponent(member.memberId ?? '')}`)}
+                  className="shrink-0 text-[11px] px-2.5 py-1 border border-rim text-text-secondary hover:border-ochre hover:text-ochre transition-colors"
+                >
+                  发私信
+                </button>
+              )}
               {canManage && (
                 <button
                   type="button"
