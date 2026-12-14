@@ -333,7 +333,8 @@ public class ExamPostgresPersistence implements ExamPersistence {
                        minecraft_binding_snapshot::text AS minecraft_binding_snapshot, review_direction, stage, origin, attempt_type,
                        difficulty, status, result, template_id, template_version, paper_id,
                        paper_snapshot::text AS paper_snapshot, score_summary::text AS score_summary, pass_score, objective_pass_score,
-                       time_limit_minutes,
+                       time_limit_minutes, server_type, retake_authorized,
+                       qualification_revocation::text AS qualification_revocation,
                        manual_review::text AS manual_review, supplement_request::text AS supplement_request,
                        notification_status, started_at, last_saved_at, submitted_at, reviewed_at, expires_at,
                        passed_at, cancelled_at, created_at, updated_at
@@ -371,6 +372,17 @@ public class ExamPostgresPersistence implements ExamPersistence {
             session.put("objectivePassScore", opsRow);
             // 限时同理：0 表示不限时，列缺省就是 0，不做快照回落（快照里的值时创建时就已拷过来）。
             session.put("timeLimitMinutes", row.get("time_limit_minutes"));
+            // 规则型字段：服型决定「这卷按哪个服出」，放行位决定「没过的能不能再考」，
+            // 撤销块回答「这人为什么在重考」。三个都只在内存里的话，重启就全丢。
+            session.put("serverType", row.get("server_type"));
+            session.put("retakeAuthorized", row.get("retake_authorized"));
+            // jsonb 为 NULL 时 readJson 给空 List；这里归一成 null —— 「从没被撤销过」和
+            // 「撤销了但内容空」语义不同，混成同一个会让 sessionView 里多一个空壳字段。
+            Object revocation = readJson(row.get("qualification_revocation"));
+            boolean emptyRevocation = revocation == null
+                    || (revocation instanceof java.util.Collection<?> collection && collection.isEmpty())
+                    || (revocation instanceof Map<?, ?> map && map.isEmpty());
+            session.put("qualificationRevocation", emptyRevocation ? null : revocation);
             session.put("manualReview", readJson(row.get("manual_review")));
             session.put("supplementRequest", readJson(row.get("supplement_request")));
             session.put("notificationStatus", row.get("notification_status"));
@@ -434,8 +446,8 @@ public class ExamPostgresPersistence implements ExamPersistence {
 
     private void upsertSession(Map<String, Object> session) {
         jdbc.update("""
-                INSERT INTO exam_sessions(id, session_id, application_id, onboarding_handoff_version, user_id, display_name_snapshot, minecraft_binding_snapshot, review_direction, stage, origin, attempt_type, difficulty, status, result, template_id, template_version, paper_id, paper_snapshot, answer_snapshot, score_summary, pass_score, objective_pass_score, time_limit_minutes, manual_review, supplement_request, notification_status, started_at, last_saved_at, submitted_at, reviewed_at, expires_at, passed_at, cancelled_at, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), CAST(? AS jsonb), ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO exam_sessions(id, session_id, application_id, onboarding_handoff_version, user_id, display_name_snapshot, minecraft_binding_snapshot, review_direction, stage, origin, attempt_type, difficulty, status, result, template_id, template_version, paper_id, paper_snapshot, answer_snapshot, score_summary, pass_score, objective_pass_score, time_limit_minutes, server_type, retake_authorized, qualification_revocation, manual_review, supplement_request, notification_status, started_at, last_saved_at, submitted_at, reviewed_at, expires_at, passed_at, cancelled_at, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), CAST(? AS jsonb), ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (session_id) DO UPDATE SET
                     stage = EXCLUDED.stage,
                     origin = EXCLUDED.origin,
@@ -446,6 +458,9 @@ public class ExamPostgresPersistence implements ExamPersistence {
                     pass_score = EXCLUDED.pass_score,
                     objective_pass_score = EXCLUDED.objective_pass_score,
                     time_limit_minutes = EXCLUDED.time_limit_minutes,
+                    server_type = EXCLUDED.server_type,
+                    retake_authorized = EXCLUDED.retake_authorized,
+                    qualification_revocation = EXCLUDED.qualification_revocation,
                     manual_review = EXCLUDED.manual_review,
                     supplement_request = EXCLUDED.supplement_request,
                     notification_status = EXCLUDED.notification_status,
@@ -462,6 +477,7 @@ public class ExamPostgresPersistence implements ExamPersistence {
                 text(session, "attemptType"), text(session, "difficulty"), text(session, "status"), text(session, "result"), text(session, "templateId"),
                 intValue(session.get("templateVersion"), 1), text(session, "paperId"), json(paperSnapshot(session)), json(List.of()), json(session.get("scoreSummary")), intValue(session.get("passScore"), 0), intValue(session.get("objectivePassScore"), 0),
                 intValue(session.get("timeLimitMinutes"), 0),
+                text(session, "serverType"), Boolean.TRUE.equals(session.get("retakeAuthorized")), json(session.get("qualificationRevocation")),
                 json(session.get("manualReview")), json(session.get("supplementRequest")), text(session, "notificationStatus"), ts(text(session, "startedAt")),
                 ts(text(session, "lastSavedAt")), ts(text(session, "submittedAt")), ts(text(session, "reviewedAt")), ts(text(session, "expiresAt")),
                 ts(text(session, "passedAt")), ts(text(session, "cancelledAt")), ts(text(session, "createdAt")), ts(text(session, "updatedAt")));

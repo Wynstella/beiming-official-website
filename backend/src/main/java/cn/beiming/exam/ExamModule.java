@@ -660,6 +660,17 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
         // 限时也只认独立列：它决定 expiresAt 与前端倒计时，落库前一直是内存值，
         // 重启读回 0 会让前端显示「不限时」、过期判定一并失效。
         session.timeLimitMinutes = intOr(row.get("timeLimitMinutes"), 0);
+        // 规则型字段（V50）：这三个也只在内存里活过，重启会一起丢。
+        // retake_authorized 尤其要命 —— 它归 null 就把管理员已放行的重考重新锁死（43916）。
+        session.serverType = nullableText(row.get("serverType"));
+        session.retakeAuthorized = row.get("retakeAuthorized") instanceof Boolean flag ? flag : null;
+        session.qualificationRevocation = mapOfObject(row.get("qualificationRevocation"));
+        // 第二道保险：持久化层已在 map 里把空 jsonb 归一成 null，这里再兜一次
+        // （切片测试里可能拿到别处拼的 map）。readJson 本身不改 —— 其他 jsonb 列靠它的
+        // 空集合兜 NPE，改全局会把风险推到别处。
+        if (session.qualificationRevocation != null && session.qualificationRevocation.isEmpty()) {
+            session.qualificationRevocation = null;
+        }
         session.manualRequired = Boolean.TRUE.equals(score.get("manualRequired"));
         session.manualReview = mapOfObject(row.get("manualReview"));
         session.supplementRequest = mapOfObject(row.get("supplementRequest"));
@@ -1145,6 +1156,10 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
         Boolean needsManual = boolQuery(query, "needsManualReview");
         String keyword = lower(query.get("keyword"));
         String sort = sort(query, Set.of("createdAt_desc", "submittedAt_desc", "updatedAt_desc", "status_asc", "score_desc"), "updatedAt_desc");
+        // adminSessions 原来对所有角色都传 false，导致管理员在列表里也看不到撤销块
+        // （读回永远是 null，跟「没被撤销过」无法区分）。按角色给标志：
+        // qualificationRevocation 是审计内容，只给能操作的人看。
+        boolean isAdminActor = actor.roles().contains("ADMIN") || actor.roles().contains("OWNER");
         List<Map<String, Object>> rows = sessions.values().stream()
                 .filter(session -> statuses == null || statuses.contains(session.status))
                 .filter(session -> result == null || result.equals(session.result))
@@ -1153,7 +1168,7 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
                 .filter(session -> origin == null || origin.equals(session.origin == null ? "IMMEDIATE" : session.origin))
                 .filter(session -> needsManual == null || !needsManual || Set.of("PENDING_MANUAL_REVIEW", "SUPPLEMENT_SUBMITTED").contains(session.status))
                 .filter(session -> keyword == null || matchesSession(session, keyword))
-                .map(session -> sessionView(session, false))
+                .map(session -> sessionView(session, isAdminActor))
                 .sorted(sessionComparator(sort))
                 .toList();
         return pageRows(rows, page, pageSize);
@@ -1965,7 +1980,7 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
     }
 
     private Map<String, Object> sessionView(ExamSessionRecord session, boolean admin) {
-        Map<String, Object> view = mapOf("sessionId", session.sessionId, "applicationId", session.applicationId, "handoffVersion", session.onboardingHandoffVersion, "userId", session.userId, "displayNameSnapshot", session.displayName, "minecraftBindingSnapshot", session.minecraftBinding, "reviewDirection", session.reviewDirection, "origin", session.origin == null ? "IMMEDIATE" : session.origin, "stage", session.stage == null ? "DIRECTION" : session.stage, "attemptType", session.attemptType, "difficulty", session.difficulty, "status", session.status, "result", session.result, "templateId", session.templateId, "templateVersion", session.templateVersion, "paperId", session.paperId, "timeLimitMinutes", session.timeLimitMinutes, "passScore", session.passScore, "objectivePassScore", session.objectivePassScore, "scoreSummary", session.submittedAt == null ? null : scoreSummary(session), "manualReview", manualReviewView(session, admin), "supplementRequest", supplementView(session, admin), "notificationStatus", session.notificationStatus, "degraded", false, "degradeReasons", List.of(), "startedAt", session.startedAt, "lastSavedAt", session.lastSavedAt, "submittedAt", session.submittedAt, "reviewedAt", session.reviewedAt, "expiresAt", session.expiresAt, "passedAt", session.passedAt, "cancelledAt", session.cancelledAt, "retakeAuthorized", session.retakeAuthorized, "qualificationRevocation", admin ? session.qualificationRevocation : null, "createdAt", session.createdAt, "updatedAt", session.updatedAt);
+        Map<String, Object> view = mapOf("sessionId", session.sessionId, "applicationId", session.applicationId, "handoffVersion", session.onboardingHandoffVersion, "userId", session.userId, "displayNameSnapshot", session.displayName, "minecraftBindingSnapshot", session.minecraftBinding, "reviewDirection", session.reviewDirection, "origin", session.origin == null ? "IMMEDIATE" : session.origin, "stage", session.stage == null ? "DIRECTION" : session.stage, "attemptType", session.attemptType, "difficulty", session.difficulty, "status", session.status, "result", session.result, "templateId", session.templateId, "templateVersion", session.templateVersion, "paperId", session.paperId, "serverType", session.serverType, "timeLimitMinutes", session.timeLimitMinutes, "passScore", session.passScore, "objectivePassScore", session.objectivePassScore, "scoreSummary", session.submittedAt == null ? null : scoreSummary(session), "manualReview", manualReviewView(session, admin), "supplementRequest", supplementView(session, admin), "notificationStatus", session.notificationStatus, "degraded", false, "degradeReasons", List.of(), "startedAt", session.startedAt, "lastSavedAt", session.lastSavedAt, "submittedAt", session.submittedAt, "reviewedAt", session.reviewedAt, "expiresAt", session.expiresAt, "passedAt", session.passedAt, "cancelledAt", session.cancelledAt, "retakeAuthorized", session.retakeAuthorized, "qualificationRevocation", admin ? session.qualificationRevocation : null, "createdAt", session.createdAt, "updatedAt", session.updatedAt);
         return view;
     }
 
