@@ -34,10 +34,15 @@ interface AuthBookProps {
   onSwitchToPage: (page: AuthPage) => void
 }
 
-/** 墨渗满整张卡的总窗口（ms）。2~3 团错峰起跑，晚的团也在这个窗口内铺完。 */
-const INK_IN_MS = 560
+/**
+ * 墨渗满整张卡的总窗口（ms）。2~3 团错峰起跑，晚的团也在这个窗口内铺完。
+ * 2026-12-14 花蝉反馈「切换很卡、不够平滑」：实测 4x CPU 降速下
+ * 点击→动画播完要 1.0~1.1s（设计 980ms + 掉帧延迟）。等待感主要来自
+ * 「必须先铺满才换页」，所以两段一起收：560→420、420→320，总 980→740ms。
+ */
+const INK_IN_MS = 420
 /** 墨被纸吸走、露出另一页（ms） */
-const INK_OUT_MS = 420
+const INK_OUT_MS = 320
 /** 着墨点数量：2~3 个（花蝉 2026-12-10：卡片内部随机多点着墨，不再固定从上沿渗） */
 const INK_MIN_POINTS = 2
 const INK_MAX_POINTS = 3

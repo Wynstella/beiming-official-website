@@ -71,6 +71,10 @@ class AuthPublicIdContractTest {
     @Autowired
     AuthStore store;
 
+    /** nextPublicIdSeq 只实现在持久化层（AuthPostgresPersistence），AuthStore 上不暴露。 */
+    @Autowired
+    AuthPersistence persistence;
+
     @Autowired
     JdbcTemplate jdbc;
 
@@ -98,6 +102,33 @@ class AuthPublicIdContractTest {
         assertThat(ids).hasSize(2);
         assertThat(ids.get(0)).matches("^丙午-\\d{4}$").endsWith("-0001");
         assertThat(ids.get(1)).matches("^丙午-\\d{4}$").endsWith("-0002");
+    }
+
+    /**
+     * 计数器分配到的号被占用时必须跳过，不能撞唯一索引。
+     *
+     * <p>2026-12-14 事故：V27 迁移把计数器主键写成裸干支「丙午」，运行时用的是「丙午-」，
+     * 两边对不上 → 运行时新建一行从 1 起算 → 拿到 丙午-0001（huachan 已占）→
+     * 撞 {@code uq_auth_users_public_id} → 被兜底处理器包成 50000。
+     *
+     * <p>这里直接模拟「计数器停在 1、但 0001 已被占」的现场，断言下一号跳到 0002。
+     */
+    @Test
+    void skipsAlreadyTakenSequence() {
+        store.reset();
+        store.seedUser("taken-owner", "Password12345", java.util.Set.of("USER"), java.util.Set.of(), "ACTIVE");
+        // 手工把 seed 号改成正式段里的 0001，制造「被占用」现场
+        jdbc.update("UPDATE auth_users SET public_id = '丙午-0001' WHERE username = 'taken-owner'");
+        // 计数器同时重置到 1 —— 下一个分配本来会拿到 0001
+        jdbc.update("DELETE FROM auth_public_id_counters");
+        jdbc.update("INSERT INTO auth_public_id_counters (prefix, last_seq) VALUES ('丙午-', 1)");
+
+        int allocated = persistence.nextPublicIdSeq("丙午-");
+        assertThat(allocated).as("0001 已被占用，分配器必须跳过它").isEqualTo(2);
+
+        String second = jdbc.queryForObject(
+                "SELECT public_id FROM auth_users WHERE username = 'taken-owner'", String.class);
+        assertThat(second).isEqualTo("丙午-0001");
     }
 
     /** 迁移 V25 回填后不允许有 NULL，也不允许重号。 */

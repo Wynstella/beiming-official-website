@@ -1171,13 +1171,29 @@ class AuthPostgresPersistence implements AuthPersistence {
 
     @Override
     public int nextPublicIdSeq(String prefix) {
-        Integer seq = jdbc.queryForObject("""
-                INSERT INTO auth_public_id_counters (prefix, last_seq) VALUES (?, 1)
-                ON CONFLICT (prefix) DO UPDATE SET last_seq = auth_public_id_counters.last_seq + 1,
-                                                   updated_at = now()
-                RETURNING last_seq
-                """, Integer.class, prefix);
-        return seq == null ? 0 : seq;
+        // 计数器只保证「自增不重」，不保证「号没被占」——seed 账号是手工写死的公号段，
+        // 迁移 V27 又只按「前缀」聚合过编号，两边稍有出入就会分配到已被占用的号，
+        // 撞上 uq_auth_users_public_id 后被 @ExceptionHandler(Exception.class) 兜成 50000。
+        // 这里分配一次、验一次，占了就继续要下一个（最多 200 次，防止死循环）。
+        for (int attempt = 0; attempt < 200; attempt++) {
+            Integer seq = jdbc.queryForObject("""
+                    INSERT INTO auth_public_id_counters (prefix, last_seq) VALUES (?, 1)
+                    ON CONFLICT (prefix) DO UPDATE SET last_seq = auth_public_id_counters.last_seq + 1,
+                                                       updated_at = now()
+                    RETURNING last_seq
+                    """, Integer.class, prefix);
+            if (seq == null || seq <= 0) {
+                return 0;
+            }
+            String candidate = prefix + String.format(Locale.ROOT, "%04d", seq);
+            Boolean taken = jdbc.queryForObject(
+                    "SELECT EXISTS (SELECT 1 FROM auth_users WHERE public_id = ?)",
+                    Boolean.class, candidate);
+            if (!Boolean.TRUE.equals(taken)) {
+                return seq;
+            }
+        }
+        return 0;
     }
 
     @Override
