@@ -463,6 +463,84 @@ class ExamSessionRuleFieldsPersistenceTest {
         return json.readTree(body).path("data").path("sessionId").asText();
     }
 
+    @Test
+    @DisplayName("EXAM-PERSIST-014 HELPER 打开后台详情时不能拿到正确答案与参考答案")
+    void helperDetailMustNotLeakAnswerKey() throws Exception {
+        String sessionId = "exam-rule-keyleak";
+        // 顺序要紧：先改库再 refreshStore。反过来的话内存里还是空题表，
+        // 接口照旧返回 items:[]，红得跟「视图没带答案」毫无关系。
+        seedSession(sessionId, false, "SURVIVAL", "usr_rule_keyleak");
+        // 场次里塞一张带答案的卷子：阅卷（打分）不需要 correctOptionIds，
+        // 但「能阅卷」被顺手写成了 paperView(..., true)，答案就跟着下发。
+        seedPaperWithAnswerKey(sessionId);
+        refreshStore();
+
+        String body = mvc.perform(get("/api/v1/exams/admin/sessions/" + sessionId)
+                        .header("Authorization", "Bearer helper-token"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        JsonNode questions = json.readTree(body).path("data").path("paper").path("questions");
+        assertThat(questions.isArray()).as("HELPER 仍应能打开详情、看到卷面题目").isTrue();
+        assertThat(questions.size()).as("题面要照常给，屏蔽的只是答案").isGreaterThan(0);
+        for (JsonNode question : questions) {
+            assertThat(question.has("correctOptionIds"))
+                    .as("HELPER 不该拿到正确答案：%s。他有阅卷权但没有改卷权，"
+                            + "拿到答案就能抄给正在考的考生（2026-12-14 真机实测 15/15 题全泄）",
+                            question.path("questionId").asText())
+                    .isFalse();
+            assertThat(question.has("referenceAnswer"))
+                    .as("HELPER 不该拿到参考答案：%s", question.path("questionId").asText())
+                    .isFalse();
+            assertThat(question.path("stem").asText())
+                    .as("题干必须保留，否则 HELPER 打不开卷面")
+                    .isNotEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("EXAM-PERSIST-015 管理员详情仍要带正确答案（屏蔽不能屏蔽过头）")
+    void adminDetailStillHasAnswerKey() throws Exception {
+        String sessionId = "exam-rule-keyadmin";
+        seedSession(sessionId, false, "SURVIVAL", "usr_rule_keyadmin");
+        seedPaperWithAnswerKey(sessionId);
+        refreshStore();
+
+        String body = mvc.perform(get("/api/v1/exams/admin/sessions/" + sessionId)
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        JsonNode first = json.readTree(body).path("data").path("paper").path("questions").path(0);
+        assertThat(first.path("correctOptionIds").isArray())
+                .as("ADMIN 详情必须照常拿到正确答案")
+                .isTrue();
+        assertThat(first.path("correctOptionIds").path(0).asText()).isEqualTo("A");
+    }
+
+    /**
+     * 给某个场次的 paper_snapshot 塞一道带正确答案的题。
+     *
+     * <p>必须在 {@code seedSession} 之后单独改：直插时 paper_snapshot 写的是空题表，
+     * 只有题目在场次快照里，才能验「卷面下发时答案跟不跟着走」。
+     */
+    private void seedPaperWithAnswerKey(String sessionId) throws Exception {
+        String paper = "{\"paperId\":\"paper-" + sessionId + "\",\"questions\":[{"
+                + "\"questionId\":\"q-key-1\",\"version\":1,\"type\":\"SINGLE_CHOICE\","
+                + "\"reviewDirection\":\"REDSTONE\",\"serverType\":\"SURVIVAL\",\"difficulty\":\"NORMAL\","
+                + "\"stem\":\"红石中继器默认延时是多少刻？\","
+                + "\"options\":[{\"optionId\":\"A\",\"text\":\"1刻\"},{\"optionId\":\"B\",\"text\":\"2刻\"}],"
+                + "\"correctOptionIds\":[\"A\"],\"referenceAnswer\":\"中继器默认 1 刻\","
+                + "\"score\":10,\"tags\":[],\"status\":\"ACTIVE\"}]}";
+        try (Connection conn = connect();
+             PreparedStatement ps = conn.prepareStatement(
+                     "UPDATE exam_sessions SET paper_snapshot = CAST(? AS jsonb) WHERE session_id = ?")) {
+            ps.setString(1, paper);
+            ps.setString(2, sessionId);
+            ps.executeUpdate();
+        }
+    }
+
     private void submitAnswers(String token, String sessionId, List<Map<String, Object>> answers) throws Exception {
         mvc.perform(post("/api/v1/exams/me/sessions/" + sessionId + "/submit")
                         .header("Authorization", "Bearer " + token)

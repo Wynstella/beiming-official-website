@@ -1202,8 +1202,13 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
 
     synchronized Map<String, Object> adminSession(ExamUser actor, String sessionId, HttpServletRequest request) {
         ExamSessionRecord session = requireSession(sessionId);
-        Map<String, Object> view = sessionView(session, actor.roles().contains("ADMIN") || actor.roles().contains("OWNER"));
-        view.put("paper", paperView(session, true));
+        // 同一个 admin 标志要贯穿整个详情：sessionView 里它管 serverType 与撤销块，
+        // paperView 里它管 correctOptionIds / referenceAnswer。原来 paper 那行硬编码 true，
+        // HELPER 一打开详情就拿得到全部答案（2026-12-14 真机 15/15 题全泄），
+        // 而 HELPER 有阅卷权、没有改卷权，答案不在他该看的范围里。
+        boolean admin = actor.roles().contains("ADMIN") || actor.roles().contains("OWNER");
+        Map<String, Object> view = sessionView(session, admin);
+        view.put("paper", paperView(session, admin));
         view.put("answerSheet", mapOf("sessionId", session.sessionId, "answers", session.answers, "draft", false, "savedAt", session.lastSavedAt, "submittedAt", session.submittedAt));
         return view;
     }
