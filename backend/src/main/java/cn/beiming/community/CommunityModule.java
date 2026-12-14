@@ -3037,11 +3037,27 @@ class CommunityStore {
         );
     }
 
+    /**
+     * 作者显示名：优先真名，实在没有才退回 userId（2026-12-14）。
+     *
+     * <p>踩过的坑：`resolveRealSession` 在 displayName 为空时直接拿 userId 顶替，
+     * 于是 `displayNameSnapshot` 落库落成 `usr_xxx`，帖子/工单里作者就显示成一串 ID。
+     * 现在多兜一层 `AccountDisplayNameHolder`（读 `auth_users.display_name`，那是权威来源），
+     * 只有连它都查不到时才用 userId。
+     */
+    private String resolvedDisplayName(CommunityUser user) {
+        String name = user.displayName();
+        boolean looksLikeId = name == null || name.isBlank() || name.equals(user.userId());
+        if (!looksLikeId) return name;
+        String real = cn.beiming.core.AccountDisplayNameHolder.displayNameOf(user.userId());
+        if (real != null && !real.isBlank()) return real;
+        return name;
+    }
     private Map<String, Object> author(CommunityUser user, boolean stale) {
         return linkedMap(
                 "userId", user.userId(),
                 "memberId", "member-" + user.userId(),
-                "displayNameSnapshot", user.displayName(),
+                "displayNameSnapshot", resolvedDisplayName(user),
                 "avatarUrlSnapshot", null,
                 "memberGroupSnapshot", user.roles().contains("HELPER") ? "staff" : "default",
                 "memberStatusSnapshot", "PENDING_PROFILE".equals(user.status()) ? "PENDING_PROFILE" : "ACTIVE",
