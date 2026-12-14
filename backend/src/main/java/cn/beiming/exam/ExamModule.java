@@ -650,6 +650,17 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
                 .toList();
         Map<String, Object> score = mapOfObject(row.get("scoreSummary"));
         session.objectiveScore = intOr(score.get("objectiveScore"), 0);
+        // 2026-12-14 修：这里原来只回填 objectiveScore，另外四个判分字段读丢了。
+        // 症状：库里 score_summary 写着 {totalScore:30, finalPassed:true, objectivePassed:true}，
+        // 重启后后台详情显示「未通过」（objectivePassed 回 boolean 默认值 false、
+        // totalScore/finalPassed 回 null），而 result 仍是 PASSED —— 摘要与结论互相矛盾，
+        // 阅卷人按摘要判断就会误判。判分结果只能有 score_summary 一个来源，全部回填。
+        session.objectivePassed = Boolean.TRUE.equals(score.get("objectivePassed"));
+        // totalScore / finalPassed 三态：null 表示「还没判出结果」（待人工阅卷、未交卷），
+        // 不能拿 0 / false 顶替 —— 那会把「等人工」说成「零分未通过」。
+        session.totalScore = score.get("totalScore") instanceof Number number ? number.intValue() : null;
+        session.manualScore = score.get("manualScore") instanceof Number number ? number.intValue() : null;
+        session.finalPassed = score.get("finalPassed") instanceof Boolean flag ? flag : null;
         // 判分阈值优先取独立列（V38）：它属于「这一场按什么标准判」，不是判分结果的副产品。
         // 改前只从 scoreSummary 取，而未交卷的场次根本没写过 scoreSummary，重启后阈值一律归零，
         // 判分 objective >= 0 恒真 —— 通用卷只拿 10 分也判 PASSED。存量行为 0 时回落快照里的值。
@@ -672,8 +683,19 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
             session.qualificationRevocation = null;
         }
         session.manualRequired = Boolean.TRUE.equals(score.get("manualRequired"));
+        // 2026-12-14 修：作答内容原来完全没回填（answer_snapshot 列在表里，写的时候却被
+        // upsertSession 写死成空数组），于是已交的卷子在阅卷人眼里是空白的 —— 有问答题的卷子
+        // 必须人工给分，看不到作答就无从判分。这里从 answer_snapshot 读回当前有效答案。
+        session.answers = listOfMaps(row.get("answers"));
         session.manualReview = mapOfObject(row.get("manualReview"));
         session.supplementRequest = mapOfObject(row.get("supplementRequest"));
+        // 补充作答的题号清单没有独立列，正式落点是 supplement_request.questionIds。
+        // 不回填的症状很隐蔽：状态仍是 NEEDS_SUPPLEMENT、页面也提示补交，但考生一交就被
+        // 409/43916「question not requested」顶回来 —— 补充功能整体死掉，且不影响启动。
+        Object supplementIds = session.supplementRequest.get("questionIds");
+        if (supplementIds instanceof List<?> ids) {
+            session.supplementQuestionIds = ids.stream().map(String::valueOf).toList();
+        }
         session.notificationStatus = nullableText(row.get("notificationStatus"));
         session.startedAt = nullableText(row.get("startedAt"));
         session.lastSavedAt = nullableText(row.get("lastSavedAt"));
@@ -2033,6 +2055,9 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
     private Map<String, Object> sessionPersistenceView(ExamSessionRecord session) {
         Map<String, Object> view = sessionView(session, true);
         view.put("questions", session.questions.stream().map(question -> questionView(question, true)).toList());
+        // answer_snapshot 的落库来源。sessionView 是对外的视图，刻意不含 answers（考生视图不该
+        // 把作答原样回吐），所以这里单独补；不补的话 upsertSession 只能拿到 null，写进去就是空数组。
+        view.put("answers", session.answers);
         return view;
     }
 

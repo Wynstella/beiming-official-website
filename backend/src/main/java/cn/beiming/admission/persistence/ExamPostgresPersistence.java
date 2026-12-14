@@ -332,7 +332,8 @@ public class ExamPostgresPersistence implements ExamPersistence {
                 SELECT session_id, application_id, onboarding_handoff_version, user_id, display_name_snapshot,
                        minecraft_binding_snapshot::text AS minecraft_binding_snapshot, review_direction, stage, origin, attempt_type,
                        difficulty, status, result, template_id, template_version, paper_id,
-                       paper_snapshot::text AS paper_snapshot, score_summary::text AS score_summary, pass_score, objective_pass_score,
+                       paper_snapshot::text AS paper_snapshot, answer_snapshot::text AS answer_snapshot,
+                       score_summary::text AS score_summary, pass_score, objective_pass_score,
                        time_limit_minutes, server_type, retake_authorized,
                        qualification_revocation::text AS qualification_revocation,
                        manual_review::text AS manual_review, supplement_request::text AS supplement_request,
@@ -364,6 +365,9 @@ public class ExamPostgresPersistence implements ExamPersistence {
             session.put("templateVersion", row.get("template_version"));
             session.put("paperId", row.get("paper_id"));
             session.put("paperSnapshot", readJson(row.get("paper_snapshot")));
+            // answer_snapshot 落的是「这一场当前有效答案」；exam_answer_sheets 只作追加留痕，
+            // 会累积多行草稿和终版，直接当答案来源会把两者混在一起。
+            session.put("answers", readJson(row.get("answer_snapshot")));
             session.put("scoreSummary", readJson(row.get("score_summary")));
             // 判分阈值有独立列；列是 0 而快照里有值时以快照为准（V38 之前的存量场次）。
             Object psRow = row.get("pass_score");
@@ -475,7 +479,7 @@ public class ExamPostgresPersistence implements ExamPersistence {
                 textOrDefault(session, "stage", "DIRECTION"),
                 textOrDefault(session, "origin", "IMMEDIATE"),
                 text(session, "attemptType"), text(session, "difficulty"), text(session, "status"), text(session, "result"), text(session, "templateId"),
-                intValue(session.get("templateVersion"), 1), text(session, "paperId"), json(paperSnapshot(session)), json(List.of()), json(session.get("scoreSummary")), intValue(session.get("passScore"), 0), intValue(session.get("objectivePassScore"), 0),
+                intValue(session.get("templateVersion"), 1), text(session, "paperId"), json(paperSnapshot(session)), json(session.get("answers")), json(session.get("scoreSummary")), intValue(session.get("passScore"), 0), intValue(session.get("objectivePassScore"), 0),
                 intValue(session.get("timeLimitMinutes"), 0),
                 text(session, "serverType"), Boolean.TRUE.equals(session.get("retakeAuthorized")), json(session.get("qualificationRevocation")),
                 json(session.get("manualReview")), json(session.get("supplementRequest")), text(session, "notificationStatus"), ts(text(session, "startedAt")),

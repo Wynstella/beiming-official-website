@@ -24,6 +24,8 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 /**
  * 场次「规则型字段」真落库的契约测试（EXAM-PERSIST 系列）。
@@ -277,7 +279,173 @@ class ExamSessionRuleFieldsPersistenceTest {
         assertThat(data.get("qualificationRevocation").isNull()).isFalse();
     }
 
+    @Test
+    @DisplayName("EXAM-PERSIST-010 重启后成绩摘要要读回 totalScore/finalPassed/objectivePassed，不能只回填 objectiveScore")
+    void scoreSummaryFieldsSurviveReload() throws Exception {
+        // 通用卷全客观题（tpl-general：单选 10 + 判断 10，passScore 20、objectivePassScore 20），
+        // 两题都答对 → 客观 20 分 → 自动通过。这条路径没有人工分，字段最少，最不容易被别的逻辑掩盖。
+        String sessionId = createGeneralSession("general-token");
+        submitAnswers("general-token", sessionId, List.of(
+                Map.of("questionId", "q-general-single", "selectedOptionIds", List.of("A")),
+                Map.of("questionId", "q-general-true", "selectedOptionIds", List.of("A"))));
+
+        // 关键一步：丢掉内存、从库重新加载。不清这一步，断言只能证明「刚才判分算对了」，
+        // 证明不了「重启后还读得回来」—— 而后者才是这条要验的。
+        refreshStore();
+
+        String body = mvc.perform(get("/api/v1/exams/admin/sessions/" + sessionId)
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode summary = json.readTree(body).path("data").path("scoreSummary");
+
+        assertThat(summary.path("objectiveScore").asInt())
+                .as("客观分本来就在回填，作为对照项：它绿而下面几条红，说明问题只在漏掉的那几个字段")
+                .isEqualTo(20);
+        // 下面三条是 2026-12-14 实测到的假持久化：库里 score_summary 明明白白写着
+        // {totalScore:20, finalPassed:true, objectivePassed:true}，重启后接口却回 null/false，
+        // 于是 result=PASSED 的卷子在后台详情里显示「未通过」。
+        assertThat(summary.path("objectivePassed").asBoolean())
+                .as("库里 objectivePassed=true，重启后必须是 true —— 回成 false 等于判语直接反过来")
+                .isTrue();
+        assertThat(summary.path("totalScore").isNull())
+                .as("库里 totalScore=20，重启后不该是 null")
+                .isFalse();
+        assertThat(summary.path("totalScore").asInt()).isEqualTo(20);
+        assertThat(summary.path("finalPassed").isNull())
+                .as("库里 finalPassed=true，重启后不该是 null —— 它和 result=PASSED 必须自洽")
+                .isFalse();
+        assertThat(summary.path("finalPassed").asBoolean()).isTrue();
+        assertThat(json.readTree(body).path("data").path("result").asText())
+                .as("result 与成绩摘要不能互相矛盾：这条绿的，上面几条红，就是最刺眼的那种不一致")
+                .isEqualTo("PASSED");
+    }
+
+    @Test
+    @DisplayName("EXAM-PERSIST-011 重启后管理台仍能读到考生作答（answer_snapshot 不能写死空数组）")
+    void answersSurviveReload() throws Exception {
+        passGeneralExam("cancel-token");
+        String sessionId = createDirectionSession("cancel-token");
+        List<Map<String, Object>> answers = List.of(
+                Map.of("questionId", "q-redstone-single", "selectedOptionIds", List.of("A")),
+                Map.of("questionId", "q-redstone-multiple", "selectedOptionIds", List.of("A", "C")),
+                Map.of("questionId", "q-redstone-short", "textAnswer", "先测再生效，出错能回滚"));
+        submitAnswers("cancel-token", sessionId, answers);
+
+        refreshStore();
+
+        String body = mvc.perform(get("/api/v1/exams/admin/sessions/" + sessionId)
+                        .header("Authorization", "Bearer admin-token"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode sheet = json.readTree(body).path("data").path("answerSheet").path("answers");
+
+        // 现状：upsertSession 把 answer_snapshot 写死成 json(List.of())，真答案只进了
+        // exam_answer_sheets（那张表全仓没有 SELECT）。后果是已交的卷子在阅卷人眼里是空白的：
+        // 有问答题的卷子必须人工给分，看不到作答就无从判分。
+        assertThat(sheet.size())
+                .as("提交了 3 条答案，重启后管理台必须读得到 3 条；0 条说明 answer_snapshot 没落真数据")
+                .isEqualTo(3);
+        boolean hasShortText = false;
+        for (JsonNode answer : sheet) {
+            if ("q-redstone-short".equals(answer.path("questionId").asText())) {
+                hasShortText = "先测再生效，出错能回滚".equals(answer.path("textAnswer").asText());
+            }
+        }
+        assertThat(hasShortText)
+                .as("问答题的原文必须原样读回 —— 阅卷人按它给分，读丢了这条卷子就只能凭印象打")
+                .isTrue();
+    }
+
+    @Test
+    @DisplayName("EXAM-PERSIST-012 重启后补充作答的题号清单还在（否则补交一律被判「不在清单里」）")
+    void supplementQuestionIdsSurviveReload() throws Exception {
+        passGeneralExam("supplement-token");
+        String sessionId = createDirectionSession("supplement-token");
+        // 先交卷进 PENDING_MANUAL_REVIEW，才有资格被要求补充。
+        submitAnswers("supplement-token", sessionId, List.of(
+                Map.of("questionId", "q-redstone-single", "selectedOptionIds", List.of("A")),
+                Map.of("questionId", "q-redstone-multiple", "selectedOptionIds", List.of("A", "C")),
+                Map.of("questionId", "q-redstone-short", "textAnswer", "第一版")));
+
+        mvc.perform(patch("/api/v1/exams/admin/sessions/" + sessionId + "/request-supplement")
+                        .header("Authorization", "Bearer admin-token")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of(
+                                "questionIds", List.of("q-redstone-short"),
+                                "publicComment", "请把回滚方案写清楚",
+                                "supplementDueAt", java.time.Instant.now().plusSeconds(7L * 24 * 3600).toString(),
+                                "reason", "supplement request",
+                                "idempotencyKey", "supp-" + UUID.randomUUID()))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+
+        refreshStore();
+
+        // supplementQuestionIds 没有独立列，正式落点是 supplement_request.questionIds。
+        // 不回填的症状很隐蔽：场次状态仍是 NEEDS_SUPPLEMENT，页面也提示要补交，
+        // 但考生一提交就被 409/43916「question not requested」顶回来 —— 补充功能整体死掉。
+        mvc.perform(patch("/api/v1/exams/me/sessions/" + sessionId + "/supplement")
+                        .header("Authorization", "Bearer supplement-token")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of(
+                                "answers", List.of(Map.of("questionId", "q-redstone-short", "textAnswer", "先灰度再全量，随时可回滚")),
+                                "idempotencyKey", "supp-submit-" + UUID.randomUUID()))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.data.status").value("SUPPLEMENT_SUBMITTED"));
+    }
+
     // ── 辅助 ──
+
+    /** 开一张通用卷（不看申请、不用 applicationId），返回 sessionId。 */
+    private String createGeneralSession(String token) throws Exception {
+        String body = mvc.perform(post("/api/v1/exams/me/sessions")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of(
+                                "stage", "GENERAL",
+                                "idempotencyKey", "create-general-" + UUID.randomUUID()))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return json.readTree(body).path("data").path("sessionId").asText();
+    }
+
+    /** 开一张方向卷（tpl-redstone：客观 20 + 问答 30）。 */
+    private String createDirectionSession(String token) throws Exception {
+        String body = mvc.perform(post("/api/v1/exams/me/sessions")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of(
+                                "applicationId", "app-ready",
+                                "stage", "DIRECTION",
+                                "idempotencyKey", "create-direction-" + UUID.randomUUID()))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return json.readTree(body).path("data").path("sessionId").asText();
+    }
+
+    private void submitAnswers(String token, String sessionId, List<Map<String, Object>> answers) throws Exception {
+        mvc.perform(post("/api/v1/exams/me/sessions/" + sessionId + "/submit")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsBytes(Map.of(
+                                "answers", answers,
+                                "idempotencyKey", "submit-" + UUID.randomUUID()))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+    }
+
+    /**
+     * 让这个人先通过通用卷 —— 方向卷的闸门要求 {@code generalExamPassed(userId)}。
+     *
+     * <p>不先做这一步，方向卷创建会被 409/43917「general exam not passed」顶回来。
+     * 那是**闸门在正常工作**，不是被测的 bug；测试要验的是重启读回，不该被闸门挡住。
+     */
+    private void passGeneralExam(String token) throws Exception {
+        String sessionId = createGeneralSession(token);
+        submitAnswers(token, sessionId, List.of(
+                Map.of("questionId", "q-general-single", "selectedOptionIds", List.of("A")),
+                Map.of("questionId", "q-general-true", "selectedOptionIds", List.of("A"))));
+    }
+
 
     /**
      * 走真实接口取管理台列表里的一条。
