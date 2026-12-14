@@ -51,4 +51,40 @@ public interface ExamPersistence {
     List<Map<String, Object>> loadSessions();
 
     Map<String, Object> counts();
+
+    // ── 阅卷人申请（花蝉 2026-12-14 定）────────────────────────────────
+    //
+    // 这几个方法放在持久化层而不是控制器里直接查库：admission-core 的模块源码
+    // 禁止出现直连数据访问类（AdmissionCoreApiContractTest 的架构边界扫描会红）。
+    // 内存模式（Noop）一律返回空 / 空集合，控制器按「没有记录」处理。
+
+    /** 按账号查最近一条阅卷人申请；没有返回 null。 */
+    default Map<String, Object> findReviewerApplicationByUser(String userId) {
+        return null;
+    }
+
+    /** 按申请号查阅卷人申请；没有返回 null。 */
+    default Map<String, Object> findReviewerApplicationById(String applicationId) {
+        return null;
+    }
+
+    /** 后台列表：总数。 */
+    default long countReviewerApplications(String status) {
+        return 0L;
+    }
+
+    /** 后台列表：分页结果。 */
+    default List<Map<String, Object>> listReviewerApplications(String status, String keyword, int offset, int limit) {
+        return List.of();
+    }
+
+    /** 新建一条阅卷人申请，返回落库后的行。 */
+    default Map<String, Object> insertReviewerApplication(Map<String, Object> row) {
+        throw new UnsupportedOperationException("reviewer persistence unavailable");
+    }
+
+    /** 更新阅卷人申请，返回落库后的行；找不到返回 null。 */
+    default Map<String, Object> updateReviewerApplication(String applicationId, Map<String, Object> patch) {
+        return null;
+    }
 }

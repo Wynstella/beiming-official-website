@@ -128,6 +128,133 @@ public class ExamPostgresPersistence implements ExamPersistence {
         insertRequestLog(request, actorUserId, 200);
     }
 
+    // ── 阅卷人申请（花蝉 2026-12-14 定）────────────────────────────────
+
+    private static final String REVIEWER_COLUMNS = """
+            application_id, user_id, display_name_snapshot, motivation, weekly_hours,
+            whitelist_application_id, probation_passed_at, status, reviewer_user_id,
+            reviewer_display_name_snapshot, review_comment, granted_at, revoked_at,
+            revoke_reason, created_at, updated_at, submitted_at, reviewed_at
+            """;
+
+    @Override
+    public Map<String, Object> findReviewerApplicationByUser(String userId) {
+        if (userId == null || userId.isBlank()) return null;
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT " + REVIEWER_COLUMNS + " FROM reviewer_applications WHERE user_id = ? "
+                        + "ORDER BY created_at DESC LIMIT 1", userId);
+        return rows.isEmpty() ? null : reviewerRow(rows.get(0));
+    }
+
+    @Override
+    public Map<String, Object> findReviewerApplicationById(String applicationId) {
+        if (applicationId == null || applicationId.isBlank()) return null;
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT " + REVIEWER_COLUMNS + " FROM reviewer_applications WHERE application_id = ?", applicationId);
+        return rows.isEmpty() ? null : reviewerRow(rows.get(0));
+    }
+
+    @Override
+    public long countReviewerApplications(String status) {
+        StringBuilder sql = new StringBuilder("SELECT count(*) FROM reviewer_applications");
+        List<Object> args = new java.util.ArrayList<>();
+        if (status != null && !status.isBlank()) {
+            sql.append(" WHERE status = ?");
+            args.add(status);
+        }
+        Long total = jdbc.queryForObject(sql.toString(), Long.class, args.toArray());
+        return total == null ? 0L : total;
+    }
+
+    @Override
+    public List<Map<String, Object>> listReviewerApplications(String status, String keyword, int offset, int limit) {
+        StringBuilder sql = new StringBuilder("SELECT " + REVIEWER_COLUMNS + " FROM reviewer_applications");
+        List<Object> args = new java.util.ArrayList<>();
+        java.util.List<String> conditions = new java.util.ArrayList<>();
+        if (status != null && !status.isBlank()) {
+            conditions.add("status = ?");
+            args.add(status);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            conditions.add("(display_name_snapshot ILIKE ? OR motivation ILIKE ?)");
+            args.add("%" + keyword.trim() + "%");
+            args.add("%" + keyword.trim() + "%");
+        }
+        if (!conditions.isEmpty()) sql.append(" WHERE ").append(String.join(" AND ", conditions));
+        sql.append(" ORDER BY created_at DESC OFFSET ? LIMIT ?");
+        args.add(Math.max(offset, 0));
+        args.add(Math.max(limit, 1));
+        return jdbc.queryForList(sql.toString(), args.toArray()).stream().map(this::reviewerRow).toList();
+    }
+
+    @Override
+    public Map<String, Object> insertReviewerApplication(Map<String, Object> row) {
+        jdbc.update("""
+                INSERT INTO reviewer_applications
+                    (id, application_id, user_id, display_name_snapshot, motivation, weekly_hours,
+                     whitelist_application_id, probation_passed_at, status, created_at, updated_at, submitted_at)
+                VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, ?, ?, ?, now(), now(), now())
+                """,
+                row.get("applicationId"), row.get("userId"), row.get("displayName"),
+                row.get("motivation"), row.get("weeklyHours"),
+                row.get("whitelistApplicationId"), asTimestamp(row.get("probationPassedAt")),
+                row.get("status"));
+        return findReviewerApplicationById(String.valueOf(row.get("applicationId")));
+    }
+
+    @Override
+    public Map<String, Object> updateReviewerApplication(String applicationId, Map<String, Object> patch) {
+        if (patch == null || patch.isEmpty()) return findReviewerApplicationById(applicationId);
+        // 固定字段更新：不拼动态列名，避免拼错一个键就静默少写一列。
+        jdbc.update("""
+                UPDATE reviewer_applications SET
+                    status = COALESCE(?, status),
+                    reviewer_user_id = COALESCE(?, reviewer_user_id),
+                    reviewer_display_name_snapshot = COALESCE(?, reviewer_display_name_snapshot),
+                    review_comment = COALESCE(?, review_comment),
+                    granted_at = COALESCE(?, granted_at),
+                    revoked_at = COALESCE(?, revoked_at),
+                    revoke_reason = COALESCE(?, revoke_reason),
+                    reviewed_at = COALESCE(?, reviewed_at),
+                    updated_at = now()
+                WHERE application_id = ?
+                """,
+                patch.get("status"), patch.get("reviewerUserId"), patch.get("reviewerDisplayName"),
+                patch.get("reviewComment"), asTimestamp(patch.get("grantedAt")),
+                asTimestamp(patch.get("revokedAt")), patch.get("revokeReason"),
+                asTimestamp(patch.get("reviewedAt")), applicationId);
+        return findReviewerApplicationById(applicationId);
+    }
+
+    private java.sql.Timestamp asTimestamp(Object value) {
+        if (value == null) return null;
+        if (value instanceof java.sql.Timestamp timestamp) return timestamp;
+        if (value instanceof java.time.Instant instant) return java.sql.Timestamp.from(instant);
+        if (value instanceof java.time.OffsetDateTime odt) return java.sql.Timestamp.from(odt.toInstant());
+        String text = String.valueOf(value);
+        if (text.isBlank()) return null;
+        try {
+            return java.sql.Timestamp.from(java.time.Instant.parse(text));
+        } catch (java.time.format.DateTimeParseException ignored) {
+            return null;
+        }
+    }
+
+    /** 把结果行里的时间列统一转成 ISO 字符串，控制器直接下发不用再判类型。 */
+    private Map<String, Object> reviewerRow(Map<String, Object> raw) {
+        Map<String, Object> row = new java.util.LinkedHashMap<>(raw);
+        for (String key : List.of("probation_passed_at", "granted_at", "revoked_at",
+                "created_at", "updated_at", "submitted_at", "reviewed_at")) {
+            Object value = row.get(key);
+            if (value instanceof java.sql.Timestamp timestamp) {
+                row.put(key, timestamp.toInstant().toString());
+            } else if (value instanceof java.time.OffsetDateTime odt) {
+                row.put(key, odt.toInstant().toString());
+            }
+        }
+        return row;
+    }
+
     @Override
     public List<Map<String, Object>> loadQuestions() {
         List<Map<String, Object>> rows = jdbc.queryForList("""

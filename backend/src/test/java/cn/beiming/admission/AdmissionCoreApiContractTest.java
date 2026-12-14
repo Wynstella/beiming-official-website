@@ -180,7 +180,10 @@ class AdmissionCoreApiContractTest {
         // 2026-12-05：新增 PATCH /exams/admin/sessions/{id}/revoke-qualification（剔除考核资格）
         // 2026-12-05：新增 POST /exams/admin/sessions/issue（统一发卷），89 → 90
         // 2026-12-08：新增 PATCH /whitelist/admin/applications/{id}/probation（观察期人工判定），90 → 91
-        assertThat(apiRouteMappings).isEqualTo(91);
+        // 2026-12-14：新增阅卷人申请 8 个路由（/reviewers/me/eligibility、/reviewers/me/application
+        //             GET+POST、/reviewers/me/application/withdraw、
+        //             /reviewers/admin/applications、/{id}/review、/{id}/grant、/{id}/revoke），91 → 99
+        assertThat(apiRouteMappings).isEqualTo(99);
         assertThat(apiRoutes).contains(
                 "/api/v1/admission-core/health",
                 "/api/v1/admission-core/admin/ops/summary",
