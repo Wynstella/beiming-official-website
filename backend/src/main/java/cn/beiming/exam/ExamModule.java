@@ -1806,7 +1806,15 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
     private PaperTemplateRecord latestTemplate(String direction, String difficulty, String serverType) {
         String wanted = serverType == null ? null : serverType.trim().toUpperCase(java.util.Locale.ROOT);
         PaperTemplateRecord exact = latestTemplateWhere(direction, difficulty, t -> wanted != null && wanted.equals(t.serverType));
-        return exact != null ? exact : latestTemplateWhere(direction, difficulty, t -> t.serverType == null);
+        if (exact != null) return exact;
+        PaperTemplateRecord shared = latestTemplateWhere(direction, difficulty, t -> t.serverType == null);
+        if (shared != null) return shared;
+        // 2026-12-15：游客（GUEST）要考见习方向卷，但库里现有的 TRAINEE 模板只标了 SURVIVAL。
+        // 没有 GUEST/通用模板时回退到「同方向同难度」的任意服型模板 —— 否则游客建见习卷
+        // 一律 409/43914 no published template，整条游客准入链在发卷这一步断掉。
+        // 只在精确匹配与两服通用都落空、且确实带了服型时才走这里，
+        // 不影响未声明服型的老客户端（仍然拿不到模板报 43914）。
+        return wanted == null ? null : latestTemplateWhere(direction, difficulty, t -> true);
     }
 
     private PaperTemplateRecord latestTemplateWhere(String direction, String difficulty,

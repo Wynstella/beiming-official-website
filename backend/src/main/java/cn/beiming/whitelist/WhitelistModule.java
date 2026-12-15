@@ -57,9 +57,13 @@ class WhitelistModule {
                                   org.springframework.beans.factory.ObjectProvider<cn.beiming.core.InvitationOriginResolver> invitationOriginResolver,
                                   org.springframework.beans.factory.ObjectProvider<cn.beiming.core.NotificationPublisher> notificationPublisher,
                                   org.springframework.beans.factory.ObjectProvider<cn.beiming.core.StaffDirectory> staffDirectory) {
+        // examGate 传 null = 每次用时从 ExamGateHolder 动态取。不能在这里传 ExamGateHolder.get()
+        // 的快照：本 bean 可能比 exam 的 examGateResolver 先创建，拿到的是 null 或上一个
+        // Spring context 残留的 resolver（2026-12-15 GuestAdmissionFlowTest 实测：GUEST 方向卷
+        // 复核被静默跳过 / 指向已关闭的 store 恒判未通过）。
         WhitelistStore store = new WhitelistStore(testControls, whitelistPersistence, examHandoffResolver, stubHandoffsEnabled,
                 profileActivationResolver, minecraftIdentityResolver, invitationOriginResolver.getIfAvailable(),
-                cn.beiming.core.ExamGateHolder.get());
+                null);
         // 申请提交提醒（花蝉 2026-12-05）：交上来的申请要主动叫有审核权限的人，
         // 不能等人自己去开审批台翻。用 core 契约 + ObjectProvider —— 只跑 whitelist 切片测试时拿到 null。
         store.wireNotifications(notificationPublisher.getIfAvailable(), staffDirectory.getIfAvailable());
@@ -393,8 +397,23 @@ class WhitelistStore implements cn.beiming.core.ProbationLookup {
     private org.springframework.beans.factory.ObjectProvider<cn.beiming.core.MinecraftIdentityResolver> minecraftIdentityResolver;
     /** 邀请码来源：判断是否管理员签发的码（B 方案免审核）。可为 null（测试上下文未装配）。 */
     private cn.beiming.core.InvitationOriginResolver invitationOriginResolver;
-    /** 生电要考两轮：通用卷过了再考方向卷，白名单必须验的是方向卷那一场。切片测试里为 null。 */
-    private cn.beiming.core.ExamGateResolver examGate;
+    /**
+     * 生电/游客要考两轮：通用卷过了再考方向卷，白名单必须验的是方向卷那一场。
+     *
+     * <p>2026-12-15：原来是构造时 `ExamGateHolder.get()` 取一次快照 —— 本 bean 比
+     * ExamModule 的 examGateResolver 先创建时拿到 null，于是 GUEST/SURVIVAL 的方向卷
+     * 复核被静默跳过（GuestAdmissionFlowTest 实测：通用卷 PASSED 直接建出 GUEST 申请）。
+     * 改成 Supplier 每次用时再取；holder 为 null（切片测试）仍按「不限制」处理。
+     */
+    private final java.util.function.Supplier<cn.beiming.core.ExamGateResolver> examGateSupplier;
+
+    private cn.beiming.core.ExamGateResolver examGate() {
+        try {
+            return examGateSupplier.get();
+        } catch (RuntimeException exception) {
+            return null;
+        }
+    }
     private final List<Map<String, Object>> audits = Collections.synchronizedList(new ArrayList<>());
     private final WhitelistTestControls testControls;
     private final WhitelistPersistence persistence;
@@ -463,7 +482,9 @@ class WhitelistStore implements cn.beiming.core.ProbationLookup {
         this.profileActivationResolver = profileActivationResolver;
         this.minecraftIdentityResolver = minecraftIdentityResolver;
         this.invitationOriginResolver = invitationOriginResolver;
-        this.examGate = examGate;
+        this.examGateSupplier = examGate == null
+                ? cn.beiming.core.ExamGateHolder::get
+                : () -> examGate;
         loadPersistedApplications();
     }
 
@@ -614,8 +635,16 @@ class WhitelistStore implements cn.beiming.core.ProbationLookup {
         // 生电是两轮制：通用卷过了才有资格考方向卷，白名单认的必须是方向卷那一场。
         // 只验 handoff.result 会被「拿通用卷那场的 PASSED 来过关」绕过去，所以按 stage 再验一次。
         // stub handoff（测试桩）的场次不在真实 exam store 里，跳过这层，否则测试全红。
-        if ("SURVIVAL".equals(serverType) && examGate != null && !stubHandoffsEnabled
-                && !examGate.directionExamPassed(user.userId(), handoff.reviewDirection())) {
+        cn.beiming.core.ExamGateResolver gate = examGate();
+        if ("SURVIVAL".equals(serverType) && gate != null && !stubHandoffsEnabled
+                && !gate.directionExamPassed(user.userId(), handoff.reviewDirection())) {
+            throw new WhitelistException(409, 44010, "direction exam not passed");
+        }
+        // 2026-12-15：游客（GUEST）走的是「通用卷 → 见习方向卷（TRAINEE）→ 管理员人工审核」。
+        // 此前只校验了 SURVIVAL 的方向卷，游客拿通用卷的 PASSED 就能建申请（绕过了见习卷）。
+        // 方向固定 TRAINEE，所以这里显式按 TRAINEE 复核，不信任请求体里的方向。
+        if ("GUEST".equals(serverType) && gate != null && !stubHandoffsEnabled
+                && !gate.directionExamPassed(user.userId(), "TRAINEE")) {
             throw new WhitelistException(409, 44010, "direction exam not passed");
         }
         // 绑定不再从考核快照强制取（注册已不绑），改由申请时玩家提交、服务端验真后写入。

@@ -530,6 +530,11 @@ class OnboardingStore {
         String serverType = rawServerType == null || rawServerType.isBlank()
                 ? "MODPACK"
                 : validateEnum(body, "serverType", SERVER_TYPES);
+        // 2026-12-15：游客（GUEST）方向固定为见习 TRAINEE —— 他们只做基础见习问卷，
+        // 不能选红石/建筑/后勤这些原版生电方向。传其他方向按参数非法处理（400/40001）。
+        if ("GUEST".equals(serverType) && !"TRAINEE".equals(direction)) {
+            throw new OnboardingException(400, 40001, "guest direction must be TRAINEE");
+        }
         validateIdempotencyKey(body);
         IdempotencyRecord replay = replay(user.userId(), "DIRECTION", body);
         if (replay != null) return replay.value();
@@ -870,7 +875,9 @@ class OnboardingStore {
         boolean ready = app != null && "READY_FOR_EXAM".equals(app.status);
         boolean blocked = app != null && "BLOCKED".equals(app.status);
         rows.add(step("ACCOUNT_READY", "COMPLETED", "Account ready", true, nowIso(), null, "/onboarding/start", "/api/v1/onboarding/me/start"));
-        rows.add(step("MINECRAFT_BOUND", bound ? "COMPLETED" : "BLOCKED", "Minecraft bound", true, bound ? nowIso() : null, bound ? null : "Minecraft identity required", "/profile/minecraft", null));
+        // 2026-12-15：/profile/minecraft 这条路由前端根本不存在（只有 /me/security 与
+        // /me/onboarding）。改指 onboarding 页内嵌绑定表单，接口是 auth 的 minecraft-binding。
+        rows.add(step("MINECRAFT_BOUND", bound ? "COMPLETED" : "BLOCKED", "Minecraft bound", true, bound ? nowIso() : null, bound ? null : "Minecraft identity required", "/me/onboarding", "/api/v1/auth/me/minecraft-binding"));
         rows.add(step("PROFILE_CONFIRMED", profile ? "COMPLETED" : (bound ? "AVAILABLE" : "LOCKED"), "Confirm profile", true, completed(app == null ? null : app.profileConfirmation), null, "/onboarding/profile", "/api/v1/onboarding/me/profile-confirmation"));
         rows.add(step("RULES_CONFIRMED", rules ? "COMPLETED" : (rule == null ? "BLOCKED" : "AVAILABLE"), "Confirm rules", true, completed(app == null ? null : app.ruleConfirmation), rule == null ? "Rules unavailable" : null, "/rules", "/api/v1/onboarding/me/rules-confirmation"));
         // 通用守则卷：所有人注册后先过这一轮，过了才解锁「选方向」（花蝉 2026-12-05 定的顺序：
@@ -907,7 +914,7 @@ class OnboardingStore {
         if (app != null && "BLOCKED".equals(app.status)) return next("BLOCKED", "Application blocked", null, null, "ONBOARDING", "UNAVAILABLE", false, app.blockedReason);
         if (user != null && isMemberProfile(user.profileStatus())) return next("MEMBER_EXISTS", "Member profile exists", null, null, "ONBOARDING", "UNAVAILABLE", false, "member profile exists");
         if (app == null) return next("ACCOUNT_READY", "Start onboarding", "/onboarding/start", "/api/v1/onboarding/me/start", "ONBOARDING", "AVAILABLE", true, null);
-        if (!completeBinding(user == null ? app.minecraftBinding : user.minecraftBinding())) return next("MINECRAFT_BOUND", "Bind Minecraft", "/profile/minecraft", null, "ONBOARDING", "UNAVAILABLE", false, "Minecraft identity required");
+        if (!completeBinding(user == null ? app.minecraftBinding : user.minecraftBinding())) return next("MINECRAFT_BOUND", "Bind Minecraft", "/me/onboarding", "/api/v1/auth/me/minecraft-binding", "ONBOARDING", "AVAILABLE", true, null);
         if (app.profileConfirmation == null) return next("PROFILE_CONFIRMED", "Confirm profile", "/onboarding/profile", "/api/v1/onboarding/me/profile-confirmation", "ONBOARDING", "AVAILABLE", true, null);
         if (app.ruleConfirmation == null) return next("RULES_CONFIRMED", "Confirm rules", "/rules", "/api/v1/onboarding/me/rules-confirmation", "ONBOARDING", "AVAILABLE", true, null);
         if (!generalExamPassed(user)) return next("GENERAL_EXAM_PASSED", "Take the general exam", "/exam/start", "/api/v1/exams/me/sessions", "EXAM", "AVAILABLE", true, null);

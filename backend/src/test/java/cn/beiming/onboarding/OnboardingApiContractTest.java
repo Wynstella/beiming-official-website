@@ -268,6 +268,43 @@ class OnboardingApiContractTest {
     }
 
     @Test
+    @DisplayName("ONB-BIND/ONB-GUEST（2026-12-15）：MINECRAFT_BOUND 的 nextAction 指向 onboarding 内嵌绑定接口；GUEST 锁 TRAINEE")
+    void bindStepAndGuestDirectionContract() throws Exception {
+        // ① 未绑定用户：next-action 必须指向真实可用的绑定入口，不能再给不存在的 /profile/minecraft。
+        performJson(post("/api/v1/onboarding/me/start").header("Authorization", bearer("minecraft-unbound-token")),
+                Map.of("idempotencyKey", "unbound-bind-start-1"), 201);
+        JsonNode unboundNext = performJson(get("/api/v1/onboarding/me/next-action")
+                .header("Authorization", bearer("minecraft-unbound-token")), 200);
+        assertThat(unboundNext.at("/data/step").asText()).isEqualTo("MINECRAFT_BOUND");
+        assertThat(unboundNext.at("/data/targetRoute").asText()).isEqualTo("/me/onboarding");
+        assertThat(unboundNext.at("/data/targetApi").asText()).isEqualTo("/api/v1/auth/me/minecraft-binding");
+        assertThat(unboundNext.at("/data/targetModuleStatus").asText()).isEqualTo("AVAILABLE");
+        assertThat(unboundNext.at("/data/enabled").asBoolean()).isTrue();
+        assertThat(unboundNext.toString()).doesNotContain("/profile/minecraft");
+
+        JsonNode unboundProgress = performJson(get("/api/v1/onboarding/me/progress")
+                .header("Authorization", bearer("minecraft-unbound-token")), 200);
+        assertThat(unboundProgress.at("/data/steps/1/targetRoute").asText()).isEqualTo("/me/onboarding");
+        assertThat(unboundProgress.at("/data/nextAction/targetRoute").asText()).isEqualTo("/me/onboarding");
+
+        // ② GUEST 方向固定 TRAINEE：传其他方向 400/40001，传 TRAINEE 成功保存 serverType=GUEST。
+        performJson(post("/api/v1/onboarding/me/start").header("Authorization", bearer("user-token")),
+                Map.of("idempotencyKey", "guest-start-1"), 201);
+        performJson(patch("/api/v1/onboarding/me/profile-confirmation").header("Authorization", bearer("user-token")),
+                Map.of("confirmed", true, "idempotencyKey", "guest-profile-1"), 200);
+        performJson(patch("/api/v1/onboarding/me/rules-confirmation").header("Authorization", bearer("user-token")),
+                rulesBody("guest-rules-1"), 200);
+
+        performJson(patch("/api/v1/onboarding/me/direction").header("Authorization", bearer("user-token")),
+                Map.of("reviewDirection", "REDSTONE", "serverType", "GUEST", "idempotencyKey", "guest-dir-bad"),
+                400, 40001);
+        JsonNode saved = performJson(patch("/api/v1/onboarding/me/direction").header("Authorization", bearer("user-token")),
+                Map.of("reviewDirection", "TRAINEE", "serverType", "GUEST", "idempotencyKey", "guest-dir-ok"), 200);
+        assertThat(saved.at("/data/serverType").asText()).isEqualTo("GUEST");
+        assertThat(saved.at("/data/reviewDirection").asText()).isEqualTo("TRAINEE");
+    }
+
+    @Test
     @DisplayName("ONB-ADMIN list detail reset block unblock audit and ops summary honor roles, filters, rollback, and audit")
     void adminContract() throws Exception {
         JsonNode list = performJson(get("/api/v1/onboarding/admin/applications")
