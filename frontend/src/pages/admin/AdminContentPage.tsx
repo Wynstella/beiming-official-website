@@ -25,6 +25,7 @@ import { EmptyState } from '../../components/feedback/EmptyState'
 import { TimeDisplay } from '../../components/data-display/TimeDisplay'
 import { Pagination } from '../../components/data-display/Pagination'
 import { Prose } from '../../components/content/Prose'
+import { MarkdownToolbar } from '../../components/content/MarkdownToolbar'
 import { Seal } from '../../components/common/Seal'
 import { InkStroke } from '../../components/common/InkStroke'
 import { useCurrentUser } from '../../hooks/useCurrentUser'
@@ -264,6 +265,7 @@ export function AdminContentPage() {
 
   // 快速切筛选时旧请求可能后到；只认最后一次发出的请求，避免列表闪回上一个筛选条件。
   const requestSeq = useRef(0)
+  const contentBodyRef = useRef<HTMLTextAreaElement | null>(null)
 
   const loadList = useCallback(async () => {
     const seq = ++requestSeq.current
@@ -394,14 +396,19 @@ export function AdminContentPage() {
     setEditorError('')
     setNotice('')
     try {
-      const payload = {
+      const payload: import('../../api/modules/adminContent').ContentUpdateBody & {
+        title: string
+        slug: string
+        body: string
+      } = {
         title: form.title.trim(),
         slug: form.slug.trim(),
         body: form.body,
         summary: form.summary.trim(),
         reason: form.reason.trim(),
-        // 空分类不能发：后端 optionalString 会把 "" 当 categoryId 去查，直接 404 category not found。
-        ...(form.categoryId ? { categoryId: form.categoryId } : {}),
+        // 清空分类要显式传 null：不传这个键后端 containsKey 为 false，旧分类原样留着；
+        // 传 "" 又会被当成 categoryId 去查，直接 404 category not found。
+        categoryId: form.categoryId ? form.categoryId : null,
       }
       const saved = editing
         ? await updateAdminContent(editing.contentId, payload)
@@ -861,8 +868,15 @@ export function AdminContentPage() {
                     error={errors.body}
                     hint={`${form.body.length} 字符；支持 # 标题、- 列表、\`\`\` 代码块、![](图片) 与 [](链接)。`}
                   >
+                    <MarkdownToolbar
+                      value={form.body}
+                      onChange={(next) => patchForm('body', next)}
+                      textareaRef={contentBodyRef}
+                      disabled={readOnly}
+                    />
                     <textarea
                       id="content-body"
+                      ref={contentBodyRef}
                       className={`${INPUT_CLASS} font-mono text-caption leading-6`}
                       rows={14}
                       value={form.body}

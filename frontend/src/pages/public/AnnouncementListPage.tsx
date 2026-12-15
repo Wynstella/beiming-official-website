@@ -93,15 +93,16 @@ export function AnnouncementListPage() {
     setCreateError(null)
     try {
       await createAdminContent({
-        type: 'NOTICE',
+        type: 'ANNOUNCEMENT',
         slug: `notice-${Date.now()}`,
         title: payload.title.trim(),
-        summary: payload.summary.trim() || undefined,
+        summary: payload.summary.trim(),
         body: payload.body,
-        categoryId: payload.categoryId || undefined,
+        // 清空分类必须显式传 null（undefined 会被 JSON 丢掉，后端保留旧值）。
+        categoryId: payload.categoryId || null,
         visibility: 'PUBLIC',
         reason: payload.reason.trim(),
-      } as never)
+      })
       setCreateOpen(false)
       setCreateNotice('公告草稿已建好，去后台提交审核并发布')
       setReloadKey((current) => current + 1)

@@ -10,8 +10,10 @@
  *
  * 校验顺序按后端来的，先拦格式、再拦结构、最后拦审计理由。
  */
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { SideDrawer } from '../common/SideDrawer'
+import { MarkdownToolbar } from '../content/MarkdownToolbar'
+import { Prose } from '../content/Prose'
 import {
   isValidSlug,
   type AdminChangelogRelease,
@@ -117,6 +119,7 @@ export function ReleaseEditorDrawer({ onClose, onSubmit, busy = false, error, in
   const [title, setTitle] = useState(initial?.title ?? '')
   const [summary, setSummary] = useState(initial?.summary ?? '')
   const [body, setBody] = useState(initial?.body ?? '')
+  const releaseBodyRef = useRef<HTMLTextAreaElement | null>(null)
   const [type, setType] = useState<ChangelogReleaseType>(initial?.type ?? 'SERVER_VERSION')
   const [impactLevel, setImpactLevel] = useState<ChangelogImpact>(initial?.impactLevel ?? 'MEDIUM')
   const [visibility, setVisibility] = useState<ChangelogVisibility>(initial?.visibility ?? 'PUBLIC')
@@ -350,12 +353,24 @@ export function ReleaseEditorDrawer({ onClose, onSubmit, busy = false, error, in
 
         <label className="block">
           <span className="text-[11px] tracking-[0.14em] text-text-muted">正文说明（可选）</span>
-          <textarea
-            className="mt-1 min-h-[72px] w-full rounded-sm border border-rim bg-transparent px-2 py-1.5 text-[13px]"
-            value={body}
-            onChange={(event) => setBody(event.target.value)}
-            placeholder="想多写一点的放这里，列表里不显示"
-          />
+          <div className="mt-1 grid gap-3 sm:grid-cols-2">
+            <div className="min-w-0">
+              <MarkdownToolbar value={body} onChange={setBody} textareaRef={releaseBodyRef} />
+              <textarea
+                ref={releaseBodyRef}
+                className="min-h-[96px] w-full rounded-sm border border-rim bg-transparent px-2 py-1.5 font-mono text-[13px]"
+                value={body}
+                onChange={(event) => setBody(event.target.value)}
+                placeholder="想多写一点的放这里，列表里不显示；右边同步看排版"
+              />
+            </div>
+            <div className="min-w-0">
+              <span className="mb-1 block text-[11px] tracking-[0.14em] text-text-muted">实时预览</span>
+              <div className="min-h-[96px] max-h-[240px] overflow-auto rounded-sm border border-rim px-3 py-2 text-[13px] leading-relaxed text-text-secondary">
+                {body.trim() ? <Prose text={body} /> : '还没有内容'}
+              </div>
+            </div>
+          </div>
         </label>
 
         {/* 变更分组 */}

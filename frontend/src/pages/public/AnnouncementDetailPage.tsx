@@ -166,9 +166,11 @@ export function AnnouncementDetailPage() {
     try {
       const next = await updateAdminContent(id, {
         title: payload.title.trim(),
-        summary: payload.summary.trim() || undefined,
+        // 空串照传：undefined 会被 JSON 丢掉，后端 containsKey 判 false → 摘要留着旧值
+        summary: payload.summary.trim(),
         body: payload.body,
-        categoryId: payload.categoryId || undefined,
+        // 清空分类必须显式传 null：undefined 会被 JSON 丢掉，后端保留旧分类。
+        categoryId: payload.categoryId || null,
         reason: payload.reason.trim(),
       })
       setAdminItem(next)

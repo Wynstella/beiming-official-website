@@ -4,8 +4,10 @@
  * 建出来固定是 DRAFT，提交审核/发布在详情页的管理抽屉里做。
  * 时间字段用 datetime-local，提交前转成 UTC ISO —— 后端 Instant.parse 只认完整串。
  */
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { SideDrawer } from '../common/SideDrawer'
+import { MarkdownToolbar } from '../content/MarkdownToolbar'
+import { Prose } from '../content/Prose'
 import { createAdminActivity, type AdminActivity } from '../../api/modules/activityAdmin'
 
 interface Props {
@@ -44,6 +46,7 @@ export function ActivityCreateDrawer({ onClose, onCreated }: Props) {
   const [visibility, setVisibility] = useState('PUBLIC')
   const [summary, setSummary] = useState('')
   const [description, setDescription] = useState('')
+  const descriptionRef = useRef<HTMLTextAreaElement | null>(null)
   const [startAt, setStartAt] = useState('')
   const [endAt, setEndAt] = useState('')
   const [registrationOpenAt, setRegistrationOpenAt] = useState('')
@@ -250,15 +253,27 @@ export function ActivityCreateDrawer({ onClose, onCreated }: Props) {
           />
         </label>
 
-        <label className="block">
+        <div className="block">
           <span className="text-[11px] text-text-muted">活动说明</span>
-          <textarea
-            className="mt-1 h-28 w-full rounded-sm border border-rim bg-transparent px-2 py-1.5 text-[12.5px]"
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            placeholder="规则、集合点、注意事项"
-          />
-        </label>
+          <div className="mt-1 grid gap-3 sm:grid-cols-2">
+            <div className="min-w-0">
+              <MarkdownToolbar value={description} onChange={setDescription} textareaRef={descriptionRef} />
+              <textarea
+                ref={descriptionRef}
+                className="h-28 w-full rounded-sm border border-rim bg-transparent px-2 py-1.5 font-mono text-[12.5px]"
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                placeholder="规则、集合点、注意事项（支持 Markdown，右边同步看排版）"
+              />
+            </div>
+            <div className="min-w-0">
+              <span className="mb-1 block text-[11px] text-text-muted">实时预览</span>
+              <div className="h-28 max-h-[240px] overflow-auto rounded-sm border border-rim px-3 py-2 text-[12.5px] leading-relaxed text-text-secondary">
+                {description.trim() ? <Prose text={description} /> : '还没有内容'}
+              </div>
+            </div>
+          </div>
+        </div>
 
         {error && <p className="text-[12.5px] text-oxblood">{error}</p>}
 

@@ -88,7 +88,8 @@ export interface ContentCreateBody extends ContentReasonBody {
   title: string
   body: string
   summary?: string
-  categoryId?: string
+  /** 新建时 null 与不传等价（都是未分类）。 */
+  categoryId?: string | null
   visibility?: AdminContentVisibility
   /** 同一把钥匙重放返回原结果，防止双击建出两条。 */
   idempotencyKey?: string
@@ -99,7 +100,8 @@ export interface ContentUpdateBody extends ContentReasonBody {
   title?: string
   summary?: string
   body?: string
-  categoryId?: string
+  /** 传 null 才是「清空分类」；不传这个键后端保留旧值，空串会被当成 categoryId 查不到 404。 */
+  categoryId?: string | null
   coverUrl?: string
   visibility?: AdminContentVisibility
 }

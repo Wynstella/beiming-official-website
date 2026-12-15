@@ -6,9 +6,11 @@
  *
  * 保存和状态流转是两个动作，不合并：先存草稿，再走审核。
  */
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { SideDrawer } from '../common/SideDrawer'
 import { StatusTransitionPanel, type TransitionAction } from '../admin/StatusTransitionPanel'
+import { Prose } from './Prose'
+import { MarkdownToolbar } from './MarkdownToolbar'
 
 const STATUS_LABEL: Record<string, string> = {
   DRAFT: '草稿',
@@ -81,7 +83,7 @@ export function ContentEditorDrawer({
   const [body, setBody] = useState(initial?.body ?? '')
   const [reason, setReason] = useState('')
   const [reviewOpinion, setReviewOpinion] = useState('')
-  const [preview, setPreview] = useState(false)
+  const bodyRef = useRef<HTMLTextAreaElement | null>(null)
   const [categoryId, setCategoryId] = useState(initial?.categoryId ?? '')
 
   return (
@@ -136,26 +138,26 @@ export function ContentEditorDrawer({
         <div>
           <div className="mb-1 flex items-baseline justify-between">
             <span className="text-[11px] tracking-[0.14em] text-text-muted">正文（Markdown）</span>
-            <button
-              type="button"
-              className="text-[11.5px] text-text-muted hover:text-indigo"
-              onClick={() => setPreview((value) => !value)}
-            >
-              {preview ? '回到编辑' : '预览'}
-            </button>
+            <span className="text-[11px] text-text-muted">{body.length} 字</span>
           </div>
-          {preview ? (
-            <div className="min-h-[220px] whitespace-pre-wrap rounded-sm border border-rim px-3 py-2 text-[13px] leading-relaxed text-text-secondary">
-              {body || '还没有内容'}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="min-w-0">
+              <MarkdownToolbar value={body} onChange={setBody} textareaRef={bodyRef} disabled={busy} />
+              <textarea
+                ref={bodyRef}
+                className="min-h-[240px] w-full rounded-sm border border-rim bg-transparent px-3 py-2 font-mono text-[13px] leading-[1.7]"
+                value={body}
+                onChange={(event) => setBody(event.target.value)}
+                placeholder="正文用 Markdown 写，右边同步看排版"
+              />
             </div>
-          ) : (
-            <textarea
-              className="min-h-[220px] w-full rounded-sm border border-rim bg-transparent px-3 py-2 font-mono text-[13px] leading-[1.7]"
-              value={body}
-              onChange={(event) => setBody(event.target.value)}
-              placeholder="正文用 Markdown 写"
-            />
-          )}
+            <div className="min-w-0">
+              <span className="mb-1 block text-[11px] tracking-[0.14em] text-text-muted">实时预览</span>
+              <div className="min-h-[240px] max-h-[420px] overflow-auto rounded-sm border border-rim px-3 py-2 text-[13px] leading-relaxed text-text-secondary">
+                {body.trim() ? <Prose text={body} /> : '还没有内容'}
+              </div>
+            </div>
+          </div>
         </div>
 
         {showTransitions && (

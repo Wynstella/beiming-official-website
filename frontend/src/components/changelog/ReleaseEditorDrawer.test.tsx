@@ -54,6 +54,14 @@ describe('ReleaseEditorDrawer', () => {
     expect(screen.getByText(/每组至少要有一条/)).toBeTruthy()
   })
 
+  it('正文说明有并排实时预览，不是纯写', () => {
+    render(<ReleaseEditorDrawer onClose={() => {}} onSubmit={() => {}} />)
+    expect(screen.getByText('实时预览')).toBeTruthy()
+    const area = screen.getByPlaceholderText(/想多写一点的放这里/)
+    fireEvent.change(area, { target: { value: '## 改动清单\n\n- 新地图' } })
+    expect(screen.getByRole('heading', { level: 2, name: '改动清单' })).toBeTruthy()
+  })
+
   it('填齐后交出的 payload 与后端字段对齐', () => {
     const onSubmit = vi.fn()
     render(<ReleaseEditorDrawer onClose={() => {}} onSubmit={onSubmit} />)
