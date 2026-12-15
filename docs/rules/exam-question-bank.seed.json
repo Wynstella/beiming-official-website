@@ -1495,7 +1495,7 @@
       "referenceAnswer": "开放题，按实际填写。"
     },
     {
-      "serverType": "SURVIVAL",
+      "serverType": null,
       "reviewDirection": "TRAINEE",
       "difficulty": "NORMAL",
       "type": "SINGLE_CHOICE",
@@ -1528,7 +1528,7 @@
       "_key": "seed-q-trainee-1"
     },
     {
-      "serverType": "SURVIVAL",
+      "serverType": null,
       "reviewDirection": "TRAINEE",
       "difficulty": "NORMAL",
       "type": "SHORT_TEXT",
@@ -1542,7 +1542,7 @@
       "_key": "seed-q-trainee-2"
     },
     {
-      "serverType": "SURVIVAL",
+      "serverType": null,
       "reviewDirection": "TRAINEE",
       "difficulty": "NORMAL",
       "type": "SHORT_TEXT",
@@ -1556,7 +1556,7 @@
       "_key": "seed-q-trainee-3"
     },
     {
-      "serverType": "SURVIVAL",
+      "serverType": null,
       "reviewDirection": "TRAINEE",
       "difficulty": "NORMAL",
       "type": "SHORT_TEXT",
@@ -1570,7 +1570,7 @@
       "_key": "seed-q-trainee-4"
     },
     {
-      "serverType": "SURVIVAL",
+      "serverType": null,
       "reviewDirection": "TRAINEE",
       "difficulty": "NORMAL",
       "type": "SHORT_TEXT",
@@ -1859,7 +1859,7 @@
     },
     {
       "name": "生电服准入考核·见习",
-      "serverType": "SURVIVAL",
+      "serverType": null,
       "reviewDirection": "TRAINEE",
       "difficulty": "NORMAL",
       "timeLimitMinutes": 20,
