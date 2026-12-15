@@ -3901,3 +3901,40 @@ if (!applicationId.startsWith("app-")) throw new ExamException(409, 43910, "onbo
 - 真浏览器（有窗口焦点）里点复制是否落进剪贴板 —— 自动化环境没有焦点，
   两条方案都被浏览器拒绝，只能证明「降级不炸、码没丢」，**不能证明剪贴板真的写进去了**。
   这一项等花蝉在后台点一下确认。
+
+## 2026-12-15 夜：入服链路四处不一致（AAB 方案）与游客全链路
+
+花蝉截图列了四处「前后端对不上」，他选了 AAB 定案：
+① 注册后直接跳 `/me/onboarding`；
+② A —— onboarding 页内嵌「绑定游戏内 ID」表单（复用 `PUT /auth/me/minecraft-binding`），
+   同时把后端 `steps()`/`next()` 里假的 `/profile/minecraft` 改成 `/me/onboarding` +
+   `targetModuleStatus=AVAILABLE` + `enabled=true` + `targetApi=/api/v1/auth/me/minecraft-binding`；
+③ A —— `WhitelistPage` 加 `GUEST` 服型（方向锁 `TRAINEE`），后端 `OnboardingModule.direction()`
+   对 `GUEST + 非 TRAINEE` 回 `400/40001`，`WhitelistModule.createApplication` 对 GUEST 也补
+   `directionExamPassed(userId, "TRAINEE")` 复核（`409/44010`）；
+④ B —— 通用卷没过「可立即重新参加」：改 `ExamPage` 文案（并按 `stage === 'GENERAL'` 区分轮次），
+   后端不动冷却。
+
+### 顺带挖出的三个真漏洞（都在游客这条线上）
+
+1. **`WhitelistStore.examGate` 是构造期快照**。`whitelistStore` @Bean 原来传
+   `ExamGateHolder.get()` —— 本 bean 若比 `ExamModule.examGateResolver` 先创建，拿到的就是
+   null 或**上一个 Spring context 残留的 resolver**，于是方向卷复核被静默跳过（或恒判未通过）。
+   修法：构造参数传 null = 每次用时从 `ExamGateHolder` 动态取（`examGateSupplier`）。
+   教训：`*Holder.get()` 这种静态注册点，**bean 里不能在构造时取一次存字段**。
+2. **游客见习方向卷开不出来**：`latestTemplate` 只认「精确服型」或「serverType 为空」的模板，
+   而库里 TRAINEE 模板只标了 `SURVIVAL` → 游客建方向卷一概 `409/43914`。
+   修法：两者都落空且请求带服型时，回退到同 `reviewDirection` + 同 `difficulty` 的任意服型模板
+   （未带服型不回退，老客户端仍 43914）。seed JSON 里 TRAINEE 的 5 道题 + `seed-t-trainee` 模板
+   也改成 `serverType: null`（两服通用），重灌后新生效。
+3. 测试 `OnboardingApiContractTest` 新增 `ONB-BIND/ONB-GUEST`、`GuestAdmissionFlowTest`
+   （真实 handoff 跨 onboarding/exam/whitelist 走完游客全链路）。
+
+### 验收
+
+- 前端：105 文件 **583/583** 全绿，`tsc -b` 0 错，`npm run build` 成功
+- 后端受影响类：`OnboardingApiContractTest` 9/9、`GuestAdmissionFlowTest` 1/1、
+  `Whitelist*` 四个类 + `ExamApiContractTest` 全绿；后端全量见下一条
+- 新测试文件：`GuestAdmissionFlowTest.java`、`RegisterPageContent.test.tsx`
+- 文档：`docs/api-reference.md` L869/L889/L929 三处补 GUEST 语义 / MINECRAFT_BOUND 路由 /
+  通用卷重考 / GUEST 见习卷复核 / 模板回退口径
