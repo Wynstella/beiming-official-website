@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useState } from 'react'
+import { Check, Copy } from 'lucide-react'
 import { PageLayout } from '../../components/layout/PageLayout'
 import { LoadingState } from '../../components/feedback/LoadingState'
 import { EmptyState } from '../../components/feedback/EmptyState'
@@ -26,8 +27,9 @@ import {
   disableInvitation,
   getInvitationUsageRecords,
 } from '../../api/modules/admin'
+import { getMyInvitations } from '../../api/modules/account'
 import { ApiError } from '../../types/api'
-import type { InvitationUsageView } from '../../types/view-models'
+import type { InvitationUsageView, InvitationView } from '../../types/view-models'
 import { describeApiError } from '../../api/errorMessages'
 
 export interface InvitationRow {
@@ -149,6 +151,113 @@ export function AdminInvitationsPage() {
   const [newReason, setNewReason] = useState('')
   const [creating, setCreating] = useState(false)
 
+  /**
+   * 刚建好的新码，单独留一份给「可复制卡片」用。
+   *
+   * 以前它只活在 `setMsg('已生成邀请码：XXX')` 那一行绿色文字里 —— 唯一的保存方式
+   * 是用鼠标选中那串字，关掉或被下一条消息覆盖就再也看不到（花蝉 2026-12-15 报的
+   * 「没办法直接复制已经生成的」就是这个）。留成独立状态才能配复制按钮和「已复制」反馈。
+   */
+  const [issuedCode, setIssuedCode] = useState<string | null>(null)
+
+  /** 列表行复制的反馈：记 id 而不是布尔，避免所有行同时闪「已复制」。 */
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [copyErr, setCopyErr] = useState('')
+
+  /**
+   * 从 `/me/invitations` 取这张码的明文。
+   *
+   * 为什么绕一圈而不直接用列表里的 `codePrefix`：`GET /admin/invitations` 刻意不返回
+   * 明文（后台能看见所有人发的码，给明文等于随时能拷走任何人的码），
+   * 而 `/me` 只返回 `createdBy` 本人发出的码 —— 所以「能复制到的」严格等于
+   * 「自己发的」。口径见 docs/api-reference.md 的「明文码的唯一出口是 /me/invitations」。
+   *
+   * 返回值要分清两种「拿不到」（2026-12-15 真机点出来才发现，原来一律报「早期只保留前缀」，
+   * 而实际最常见的原因根本不是那个）：
+   *  - `absent`：这张码压根不在 `/me` 里 → **不是你发的**，你没资格拿明文；
+   *  - `no-plain`：找到了但 `code` 为 null → 早期发放的码没存 `code_value`。
+   * 报错文案必须分开，否则管理员会以为系统丢了码，而其实那是别人的码。
+   */
+  const fetchPlainCode = async (
+    invitationId: string,
+  ): Promise<{ code: string | null; reason: 'ok' | 'absent' | 'no-plain' }> => {
+    // 明文可能落在第 2 页及以后：按页扫到「取满 total」为止，单页上限 100（后端上限）。
+    for (let page = 1; page <= 50; page += 1) {
+      const result = (await getMyInvitations(page, 100)) as
+        | { items?: InvitationView[]; total?: number }
+        | undefined
+      const items = result?.items ?? []
+      const hit = items.find((item) => item.id === invitationId)
+      if (hit) return { code: hit.code ?? null, reason: hit.code ? 'ok' : 'no-plain' }
+      if (!items.length) return { code: null, reason: 'absent' }
+      if (page * 100 >= (result?.total ?? items.length)) return { code: null, reason: 'absent' }
+    }
+    return { code: null, reason: 'absent' }
+  }
+
+  const copyToList = async (text: string, id: string) => {
+    setCopyErr('')
+    /**
+     * 复制要两条路，不能只赌 `navigator.clipboard`（2026-12-15 实测发现）：
+     * 后者在「文档没有焦点」时会直接抛 NotAllowedError —— 手机上从别的 App 切回来、
+     * 或者页面刚加载还没被点过，都会命中。老接口 `execCommand('copy')` 在同样情况下仍然有效。
+     */
+    let ok = false
+    try {
+      await navigator.clipboard.writeText(text)
+      ok = true
+    } catch {
+      ok = false
+    }
+    if (!ok) {
+      try {
+        const textarea = document.createElement('textarea')
+        textarea.value = text
+        textarea.setAttribute('readonly', '')
+        textarea.style.position = 'fixed'
+        textarea.style.top = '-1000px'
+        textarea.style.opacity = '0'
+        document.body.appendChild(textarea)
+        textarea.select()
+        textarea.setSelectionRange(0, text.length)
+        ok = document.execCommand('copy')
+        textarea.remove()
+      } catch {
+        ok = false
+      }
+    }
+    if (!ok) {
+      setCopyErr(`复制失败。可以手动选中这串码复制：${text}`)
+      return
+    }
+    setCopiedId(id)
+    window.setTimeout(() => setCopiedId((current) => (current === id ? null : current)), 1500)
+  }
+
+  /** 列表行：按 id 去 /me 取明文再复制。 */
+  const handleCopyRow = async (row: InvitationRow) => {
+    setCopyErr('')
+    try {
+      const result = await fetchPlainCode(row.id)
+      if (result.reason === 'absent') {
+        // 最常见的一种：这张码不是你发的。别报「没存明文」——那是把责任推给系统。
+        setCopyErr('这张码不是你发放的，只有发放人能复制它的完整码。你可以请对方自己取。')
+        return
+      }
+      if (result.reason === 'no-plain' || !result.code) {
+        setCopyErr('这张码没有留存明文（早期发放的码只保留了前缀），无法复制。')
+        return
+      }
+      await copyToList(result.code, row.id)
+    } catch (e) {
+      setCopyErr(
+        e instanceof ApiError
+          ? `复制失败：${describeApiError(e.code, e.message)}`
+          : '复制失败，请稍后重试。',
+      )
+    }
+  }
+
   const reload = () => {
     run(() =>
       getAdminInvitations({
@@ -189,13 +298,10 @@ export function AdminInvitationsPage() {
       })) as { rawCode?: string; code?: string; invitation?: { codePrefix?: string } }
 
       // 明文码字段是 rawCode（文档：成功返回 invitation + rawCode，之后只回 codePrefix）。
-      // 只在创建这一刻出现，务必提示管理员立刻复制保存。
+      // 只在这一刻免费送达，所以不能只塞进一行提示文字里 —— 存进独立状态渲染成可复制卡片。
       const plain = created?.rawCode ?? created?.code
-      setMsg(
-        plain
-          ? `已生成邀请码：${plain}（只显示这一次，请立即复制保存）`
-          : '邀请码已创建',
-      )
+      setIssuedCode(plain ?? null)
+      setMsg(plain ? '' : '邀请码已创建（这张码没有返回明文，可在下方列表复制）')
       setShowCreate(false)
       setNewReason('')
       reload()
@@ -310,6 +416,39 @@ export function AdminInvitationsPage() {
       {err && (
         <p className="text-sm mb-4 px-3 py-2 rounded-md" style={{ color: 'var(--color-danger)', background: 'var(--color-danger-tint)' }}>
           {err}
+        </p>
+      )}
+
+      {/*
+        新码单独占一块，不再混在提示文字里（2026-12-15 花蝉报的「没法直接复制」）。
+        大字号等宽字体 + 一键复制 + 已复制反馈；「之后还能再取」这句要写明，
+        否则管理员会以为关掉就永久丢了。
+      */}
+      {issuedCode && (
+        <div className="panel-ink mb-5 p-4" role="region" aria-label="新生成的邀请码">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs text-text-muted">刚生成的邀请码</p>
+              <p className="mt-1 break-all font-mono text-lg text-ochre">{issuedCode}</p>
+              <p className="mt-1 text-xs text-text-muted">
+                这张码的原样只显示这一次，请复制保存。列表里也能再取一次（只限你自己发出的码）。
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void copyToList(issuedCode, 'issued')}
+              className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-rim px-2.5 py-1 text-xs text-text-secondary transition-colors hover:text-ochre"
+            >
+              {copiedId === 'issued' ? <Check className="h-3 w-3" strokeWidth={1.8} /> : <Copy className="h-3 w-3" strokeWidth={1.8} />}
+              {copiedId === 'issued' ? '已复制' : '复制'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {copyErr && (
+        <p className="text-sm mb-4 px-3 py-2 rounded-md" style={{ color: 'var(--color-danger)', background: 'var(--color-danger-tint)' }}>
+          {copyErr}
         </p>
       )}
 
@@ -464,6 +603,17 @@ export function AdminInvitationsPage() {
                 header: '操作',
                 render: (row: InvitationRow) => (
                   <div className="flex items-center gap-3 whitespace-nowrap">
+                    {/*
+                      列表只有前缀（admin 接口刻意不返回明文，口径见 docs/api-reference.md），
+                      所以点一下才去 `/me/invitations` 按 id 取明文。取不到就把「只有前缀」如实报出来，
+                      不拿前缀冒充完整码。
+                    */}
+                    <button
+                      className="text-xs underline hover:text-text-primary"
+                      onClick={() => void handleCopyRow(row)}
+                    >
+                      {copiedId === row.id ? '已复制' : '复制码'}
+                    </button>
                     <button
                       className="text-xs underline hover:text-text-primary"
                       onClick={() => void openUsage(row)}

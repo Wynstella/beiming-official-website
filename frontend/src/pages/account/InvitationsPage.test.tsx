@@ -92,21 +92,19 @@ describe('InvitationsPage', () => {
     expect(getMyInvitations).toHaveBeenCalledWith(1, 20)
   })
 
-  it('空列表按角色给不同文案', async () => {
-    currentUser = { role: 'USER' }
-    getMyInvitations.mockResolvedValueOnce(emptyPage)
-    render(<MemoryRouter><InvitationsPage /></MemoryRouter>)
-
-    expect(await screen.findByText('邀请码由管理员发放，你还没有可用的码。')).toBeTruthy()
-    expect(screen.queryByText('还没有发放过邀请码')).toBeNull()
-
-    cleanup()
-    currentUser = { role: 'OWNER' }
+  /**
+   * 2026-12-15 花蝉定「收掉」：普通 USER 已经看不到这个入口（侧栏过滤 + 路由 requiredRole=ADMIN），
+   * 所以「你不会有码」那种空态文案一并删了，只剩「你还没发过码」。
+   * 这条用例改成守这个新口径：页面本身不再按角色分叉，恒给同一种空态。
+   */
+  it('空列表只有一个空态，不再按角色分岔', async () => {
+    currentUser = { role: 'ADMIN' }
     getMyInvitations.mockResolvedValueOnce(emptyPage)
     render(<MemoryRouter><InvitationsPage /></MemoryRouter>)
 
     expect(await screen.findByText('还没有发放过邀请码')).toBeTruthy()
     expect(screen.queryByText('邀请码由管理员发放，你还没有可用的码。')).toBeNull()
+    expect(screen.queryByText(/当前账号不具备发放权限/)).toBeNull()
   })
 
   it('点开某张码后调用 usage-records 并显示注册者', async () => {

@@ -3828,3 +3828,76 @@ if (!applicationId.startsWith("app-")) throw new ExamException(409, 43910, "onbo
 2. 历史数据里 `wl-1011.onboardingApplicationId = 'app-2001'` 是**种子硬编码**，
    不是该玩家真实的 onboarding 申请号（真实是 `app-a919807a`）。前端已改成读
    onboarding 自己的 `app-` 号，但这类历史脏值不会自愈。
+
+## 2026-12-15 傍晚：邀请码「没法复制」与「我的邀请码」菜单收掉
+
+花蝉原话：「用户页面不有关有和管理员一样的邀请码界面；另外管理员的管理后台邀请码
+界面没办法直接复制已经生成的，做的页面逻辑有问题」。
+
+### 前半句：玩家不该有这个菜单（「收掉」）
+
+`AccountLayout` 的 `NAV` 是全角色共用的数组，「邀请码」一项对玩家一直可见。
+但玩家点进去只能看到「没有可显示的邀请码」—— 因为 `GET /me/invitations` 只返回
+`createdBy` 本人的码，而 `createInvitation` 只放行 ADMIN / OWNER。这不是坏，是入口摆错了，
+玩家会当成功能故障。
+
+改法：`NAV` 项加 `issueOnly: true`，渲染前按 `canIssue`（OWNER/ADMIN）过滤，
+**侧栏与窄屏横向导航两处共用同一份过滤结果**。路由守卫同步改成
+`requiredRole="ADMIN"` —— 判据必须与菜单一致，否则会出现「菜单点得到、进去 403」
+（这条是 12-03 就写进反思卡的老坑，这次照它做）。连带把页面里「你不会有码」那段
+空态分叉和 `canIssue` 一起删了，页面现在只有一种空态。
+
+### 后半句：后台复制不了，根因不是少个按钮
+
+查实的三个事实（真容器实测，不是读码推断）：
+
+1. **明文在后端完全取得到**。`rawCodeOf(invitationId)` 走 `invitationIdByCode` 反查，
+   `loadInvitations` 重启时用库里的 `code_value` 重建这张表 —— 不是「找不回来」。
+2. **`GET /admin/invitations` 刻意不给 `code`**。它走 `invitationSummary()`，只给
+   `codePrefix`；`GET /me/invitations` 走 `myInvitationSummary()`，给 `code` 明文。
+   实测同一时刻两次请求的字段对照（owner 账号）：
+   `admin` 首项无 `code`、`/me` 首项有 `"code":"BM-6F467D78BD7F4AD8"`。
+3. **创建成功后码只活在一行绿字里**：`setMsg('已生成邀请码：XXX（只显示这一次…）')`。
+   想保存只能手动选中那串字，关掉或被下一条 msg 覆盖就再也看不到。这才是花蝉说的
+   「没办法直接复制已经生成的」。
+
+方案选了 B（不改安全口径）：**明文出口仍然只有 `/me`**。
+- 新建成功后不再走 msg，改成独立的「刚生成的邀请码」卡片：大号等宽 + 复制按钮 + 已复制反馈，
+  并写明「列表里也能再取一次（只限你自己发出的码）」，否则管理员会以为关掉就永久丢了。
+- 列表每行加「复制码」，点了按 `id` 去 `/me/invitations` 找同 id 的项取 `code`。
+  因为 `/me` 只放行 `createdBy` 本人，所以**能复制到的严格等于自己发的**。
+- `docs/api-reference.md` 写明「不得在 `invitationSummary` 里补 `code`」，把这条
+  安全边界钉成正式契约，防止以后有人为了省事直接把明文加到 admin 接口上。
+
+### 真机点出来的两个 bug（都在代码里，不是测试问题）
+
+1. **两种「拿不到」被报了同一个原因**。后台列表里大部分码是**别人发的**（ADMIN 看
+   OWNER 的码），这些码在 `/me` 里根本不存在。原来一律报「早期发放的码只保留了前缀」，
+   把「你无权拿」说成「系统没存」—— 这会让管理员以为数据丢了。
+   现在 `fetchPlainCode` 返回 `{code, reason: 'ok'|'absent'|'no-plain'}`，
+   `absent`（不在 /me 里＝不是你发的）与 `no-plain`（找到了但 `code` 为 null＝早期没存）
+   分开报。真机验证：点别人发的 `BM-CDA00` → 「这张码不是你发放的…」✅
+2. **只赌 `navigator.clipboard` 不够**。实测报
+   `Failed to execute 'writeText' on 'Clipboard': Document is not focused` ——
+   手机从别的 App 切回来、页面刚加载还没被点过，都会命中。
+   加 `document.execCommand('copy')` 兜底（临时 textarea + select），
+   两条都失败才报错，且**把码本身写进报错文案**，让用户至少能手选复制。
+
+### 验收
+
+- 新增 8 条用例（`AccountLayout.test` 新建 4 条、`AdminInvitationsPage.test` 加 4 条），
+  全部先验红灯
+- 前端全量 **565/565**、103 个文件全过；`tsc` 0 错；`npm run build` 成功
+- 真机（`index-ERVcDzDy.js` 宿主与容器一致）：
+  USER 侧栏无 `/me/invitations`（白名单/游玩记录等其它项都在）✅
+  ADMIN 侧栏有 ✅
+  新建码出现可复制卡片 `BM-B80B5ECED400469C` ✅
+  列表点自己发的码，取回明文与新建那张**逐字一致** ✅（证明 /me 取码链路通）
+  点别人发的码 → 「不是你发放的」✅
+- 验证中建的两张测试码已 `DELETE` 并从内存重载清除
+
+### 待确认
+
+- 真浏览器（有窗口焦点）里点复制是否落进剪贴板 —— 自动化环境没有焦点，
+  两条方案都被浏览器拒绝，只能证明「降级不炸、码没丢」，**不能证明剪贴板真的写进去了**。
+  这一项等花蝉在后台点一下确认。

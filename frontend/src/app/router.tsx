@@ -297,7 +297,7 @@ export function AppRouter() {
       {/* 作答页无壳：进去之后没有顶栏侧栏，交卷才回考核台。 */}
       {bare(ROUTES.EXAM_TAKE, <ProtectedRoute><ExamTakePage /></ProtectedRoute>)}
       {shellAccount(ROUTES.MY_WHITELIST, <ProtectedRoute><WhitelistPage /></ProtectedRoute>, direction)}
-      {shellAccount(ROUTES.MY_INVITATIONS, <ProtectedRoute><InvitationsPage /></ProtectedRoute>, direction)}
+      {shellAccount(ROUTES.MY_INVITATIONS, <ProtectedRoute requiredRole="ADMIN"><InvitationsPage /></ProtectedRoute>, direction)}
       {shellAccount(ROUTES.MY_ATTENDANCE, <ProtectedRoute><AttendancePage /></ProtectedRoute>, direction)}
 
       {/* 后台 */}

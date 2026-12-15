@@ -22,7 +22,6 @@ import { Seal } from '../../components/common/Seal'
 import { InkStroke } from '../../components/common/InkStroke'
 import { useRequest } from '../../hooks/useRequest'
 import { usePagination } from '../../hooks/usePagination'
-import { useAuthStore } from '../../store/authStore'
 import { getMyInvitationUsageRecords, getMyInvitations } from '../../api/modules/account'
 import { describeApiError } from '../../api/errorMessages'
 import { ROUTES } from '../../constants/routes'
@@ -227,14 +226,13 @@ function UsageRecords({ invitationId }: { invitationId: string }) {
 }
 
 export function InvitationsPage() {
-  const { user } = useAuthStore()
   const { page, pageSize, goTo } = usePagination()
   const { data, loading, error, run } = useRequest<InvitationPage>()
   const [expandedId, setExpandedId] = useState<string | null>(null)
 
-  // 发码权限只到 ADMIN：HELPER 能进后台审核，但不能发码；
-  // 普通 USER 调这个接口也恒为空。空态文案按这个口径分叉。
-  const canIssue = user?.role === 'OWNER' || user?.role === 'ADMIN'
+  // 能到这里就一定有发码权：路由用 `ProtectedRoute requiredRole="ADMIN"`，
+  // 侧栏也按同一条件过滤（2026-12-15 花蝉定「收掉」），玩家看不到这个入口。
+  // 所以空态只有一种 —— 「你还没发过码」，不再有「你不会有码」那种分叉。
 
   useEffect(() => {
     run(() => getMyInvitations(page, pageSize))
@@ -255,11 +253,6 @@ export function InvitationsPage() {
           邀请码用于新成员注册，仅服主与管理员可以发放：管理员可发放玩家邀请码，管理员邀请码只有服主可以发放。
           本页只列出你本人发出的码，不是注册时填写的那张码。
         </p>
-        {!canIssue && (
-          <p className="mt-1 text-xs text-text-muted">
-            当前账号不具备发放权限，因此本页不会出现邀请码。
-          </p>
-        )}
       </div>
 
       {loading && <LoadingState />}
@@ -282,22 +275,15 @@ export function InvitationsPage() {
       )}
 
       {!loading && !error && items.length === 0 && (
-        canIssue ? (
-          <EmptyState
-            title="还没有发放过邀请码"
-            text="你发出的邀请码会显示在这里，包括码本身、使用额度与有效期。发放新码请前往邀请码管理。"
-            action={(
-              <Link to={ROUTES.ADMIN_INVITATIONS} className="text-xs text-ochre underline-offset-2 hover:underline">
-                前往邀请码管理
-              </Link>
-            )}
-          />
-        ) : (
-          <EmptyState
-            title="没有可显示的邀请码"
-            text="邀请码由管理员发放，你还没有可用的码。"
-          />
-        )
+        <EmptyState
+          title="还没有发放过邀请码"
+          text="你发出的邀请码会显示在这里，包括码本身、使用额度与有效期。发放新码请前往邀请码管理。"
+          action={(
+            <Link to={ROUTES.ADMIN_INVITATIONS} className="text-xs text-ochre underline-offset-2 hover:underline">
+              前往邀请码管理
+            </Link>
+          )}
+        />
       )}
 
       {!loading && !error && items.length > 0 && (

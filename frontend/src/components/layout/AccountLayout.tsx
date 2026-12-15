@@ -20,8 +20,15 @@ import { useCurrentUser } from '../../hooks/useCurrentUser'
 import { getMyProfile } from '../../api/modules/account'
 import { cn } from '../../utils/cn'
 
-/** 用户中心导航。只放真实注册过的 /me 路由，不放 onboarding —— 那是一次性流程页，不是常驻入口。 */
-const NAV = [
+/**
+ * 用户中心导航。只放真实注册过的 /me 路由，不放 onboarding —— 那是一次性流程页，不是常驻入口。
+ *
+ * `issueOnly`：只有具备发码权的角色才显示。后端的 `createInvitation` 只放行
+ * ADMIN / OWNER，普通 USER 的 `GET /me/invitations` 恒为空——把这个入口摆给玩家，
+ * 他能看到的只有一句「没有可显示的邀请码」，看起来就像功能坏了（2026-12-15 花蝉定：收掉）。
+ * 判据必须与 `ProtectedRoute requiredRole="ADMIN"` 一致，否则会出现「菜单点得到、进去 403」。
+ */
+const NAV: { label: string; to: string; icon: typeof User; issueOnly?: boolean }[] = [
   { label: '个人档案', to: ROUTES.PROFILE, icon: User },
   { label: '我的内容', to: ROUTES.MY_CONTENT, icon: FileText },
   { label: '账号安全', to: ROUTES.SECURITY, icon: ShieldCheck },
@@ -30,7 +37,7 @@ const NAV = [
   { label: '通知', to: ROUTES.NOTIFICATIONS, icon: Bell },
   { label: '考核', to: ROUTES.MY_EXAMS, icon: ClipboardCheck },
   { label: '白名单', to: ROUTES.MY_WHITELIST, icon: ClipboardList },
-  { label: '邀请码', to: ROUTES.MY_INVITATIONS, icon: Ticket },
+  { label: '邀请码', to: ROUTES.MY_INVITATIONS, icon: Ticket, issueOnly: true },
   { label: '游玩记录', to: ROUTES.MY_ATTENDANCE, icon: Gamepad2 },
 ]
 
@@ -63,13 +70,18 @@ export function AccountLayout({ pathname, children }: AccountLayoutProps) {
   const name = user?.username ?? '未登录'
   const initial = name.slice(0, 1).toUpperCase()
 
+  // 能发码才显示「邀请码」。和 `ProtectedRoute requiredRole="ADMIN"` 是同一个档次
+  // （OWNER rank 3 > ADMIN rank 2），HELPER 恰好不够 —— 它能进后台审核，但没有发码权。
+  const canIssue = user?.role === 'OWNER' || user?.role === 'ADMIN'
+  const visibleNav = NAV.filter((item) => !item.issueOnly || canIssue)
+
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-8 lg:flex-row lg:gap-8">
       {/* 用 4xl(896) 不用 5xl(1024)：侧栏展开占右侧 232px，内容再宽输入框右半截会伸到它底下
           （2026-12-01 花蝉提的「部分文本框被遮挡」）。 */}
       {/* 窄屏：横向滚动条，省掉一整套抽屉 */}
       <nav className="flex gap-1.5 overflow-x-auto pb-1 lg:hidden">
-        {NAV.map(({ label, to, icon: Icon }) => (
+        {visibleNav.map(({ label, to, icon: Icon }) => (
           <Link
             key={to}
             to={to}
@@ -105,7 +117,7 @@ export function AccountLayout({ pathname, children }: AccountLayoutProps) {
           </div>
 
           <nav className="panel-ink p-1.5">
-            {NAV.map(({ label, to, icon: Icon }) => {
+            {visibleNav.map(({ label, to, icon: Icon }) => {
               const active = pathname === to
               return (
                 <Link
