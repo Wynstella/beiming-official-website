@@ -12,7 +12,7 @@
  * 界面照实写成只读，不给一个点了必然 403 的按钮。
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PageLayout } from '../../components/layout/PageLayout'
 import { LoadingState } from '../../components/feedback/LoadingState'
@@ -507,15 +507,26 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
       const generalDone = (onboarding?.steps ?? [])
         .some((step) => step.key === 'GENERAL_EXAM_PASSED' && step.status === 'COMPLETED')
       const stage = generalDone ? 'DIRECTION' : 'GENERAL'
-      // 2026-12-13：通用卷不要求入服申请（花蝉 2026-11-27：「开始考试……不需要有入服申请」）。
-      // 只有方向卷要 —— 卷子按申请里的方向与服型挑。
-      const application = (await getCurrentWhitelistApplication()) as { applicationId?: string } | null
-      if (stage === 'DIRECTION' && !application?.applicationId) {
-        setExamError('方向考核需要在入服申请里选定服型与方向。先去填一下申请，再回来考。')
+      /**
+       * 方向卷的 `applicationId` 必须是 **onboarding 申请号**（`app-`）。
+       *
+       * ⚠ 2026-12-15 真 bug：旧代码取的是 `GET /whitelist/me/applications/current` 的
+       * `applicationId`（形如 `wl-1008`），而后端 handoff 第一行就是
+       * `if (!applicationId.startsWith("app-")) throw 409/43910 onboarding not ready`。
+       * 于是方向卷**永远开不出来**；同时白名单申请又要 exam PASSED 才让交，
+       * 两边互相挡 → 「前往考核 ⇄ 填申请」死循环（真容器实测：传 `wl-1011` 恒 43910）。
+       */
+      const onboardingId = (onboarding as { applicationId?: string | null } | null)?.applicationId ?? ''
+      if (stage === 'DIRECTION' && !onboardingId) {
+        setExamError('方向考核需要先在「入服申请」里完成登记并选定服型与方向。先去办那一步，再回来考。')
         return
       }
+      /**
+       * 通用卷不带 `applicationId`：它是注册后第一件事，与入服申请无关
+       * （花蝉 2026-11-27：「开始考试……不需要有入服申请」）。
+       */
       const created = (await createExamSession({
-        ...(application?.applicationId ? { applicationId: application.applicationId } : {}),
+        ...(stage === 'DIRECTION' && onboardingId ? { applicationId: onboardingId } : {}),
         stage,
         idempotencyKey: newIdempotencyKey(),
       })) as ExamSessionView
@@ -530,6 +541,8 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
 
   const toggleOption = (questionId: string, optionId: string, multiple: boolean) => {
     setExamError('')
+    // 标记「有未保存的改动」，自动保存定时器据此决定要不要发。
+    dirty.current = true
     setAnswers((current) => {
       const previous = current[questionId] ?? { selectedOptionIds: [], textAnswer: '' }
       const selected = previous.selectedOptionIds
@@ -548,6 +561,81 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
       ...(value.textAnswer.trim() ? { textAnswer: value.textAnswer } : {}),
       ...(value.selectedOptionIds.length ? { selectedOptionIds: value.selectedOptionIds } : {}),
     }))
+
+  /**
+   * 答案自动存服务器（花蝉 2026-12-15 定：「考试内容答题内容可以存，以免答案丢失」）。
+   *
+   * 以前这里**只有手动「保存草稿」**，考生答了半小时切页/刷新就全没了。
+   * 逐题作答后 `dirty` 置位，定时器每 20 秒把有变化的答案推一次
+   * （`PUT /exams/me/sessions/{id}/answers`，落 `exam_sessions.answer_snapshot`，
+   * 重进卷面由 `paperView.answers` 回填）。
+   *
+   * 三条必须守住的：
+   * ① 只在 `IN_PROGRESS` 且确实改过（`dirty`）时发，不做空转；
+   * ② 失败不打扰考生 —— 存不上只在角落说一句，绝不能把人拦在卷面上；
+   * ③ 自动保存**不碰** `examBusy`：那是切页/交卷的忙碌态，会被这里误锁。
+   */
+  const dirty = useRef(false)
+  const autoSaveNoticeRef = useRef<number | null>(null)
+  /**
+   * 定时器闭包会一直看到首帧的 `answers`（初始 `{}`），所以用 ref 同步最新值。
+   * 不加这一层，自动保存每次都在发空答案 —— 界面看着「已自动保存」，
+   * 服务器那边却把考生刚写的答案覆盖成空数组，比不存还糟。
+   */
+  const answersRef = useRef(answers)
+  answersRef.current = answers
+  const payloadOfRef = () =>
+    Object.entries(answersRef.current).map(([questionId, value]) => ({
+      questionId,
+      ...(value.textAnswer.trim() ? { textAnswer: value.textAnswer } : {}),
+      ...(value.selectedOptionIds.length ? { selectedOptionIds: value.selectedOptionIds } : {}),
+    }))
+
+  useEffect(() => {
+    if (!currentSession || !paper) return
+    if (currentSession.status && currentSession.status !== 'IN_PROGRESS') return
+    const timer = window.setInterval(() => {
+      if (!dirty.current) return
+      // 清位放在最前：即使这次失败也不会连发两次同一份内容（下一轮还会再试）。
+      dirty.current = false
+      void saveExamAnswers(currentSession.sessionId, {
+        answers: payloadOfRef(),
+        idempotencyKey: newIdempotencyKey(),
+      })
+        .then(() => {
+          setExamError('')
+          setExamNotice('答案已自动保存')
+          if (autoSaveNoticeRef.current) window.clearTimeout(autoSaveNoticeRef.current)
+          autoSaveNoticeRef.current = window.setTimeout(() => setExamNotice(''), 1500)
+        })
+        .catch(() => {
+          // 存不上不打断作答：置回 dirty，下一轮重试；提示走角落，不进 examError。
+          dirty.current = true
+        })
+    }, 20000)
+    return () => window.clearInterval(timer)
+    // answers 不进依赖：定时器要拿最新的答案，但它本身不该因每次敲字重建。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentSession, paper])
+
+  // 离开页面前尽量把最后一点改动推上去（best-effort，不 await）。
+  useEffect(() => {
+    const onHide = () => {
+      if (!dirty.current || !currentSession) return
+      dirty.current = false
+      void saveExamAnswers(currentSession.sessionId, {
+        answers: payloadOfRef(),
+        idempotencyKey: newIdempotencyKey(),
+      })
+    }
+    window.addEventListener('beforeunload', onHide)
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      window.removeEventListener('beforeunload', onHide)
+      document.removeEventListener('visibilitychange', onHide)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentSession])
 
   const saveDraft = async () => {
     if (!currentSession) return
@@ -975,6 +1063,8 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
                         value={value.textAnswer}
                         onChange={(event) => {
                           const textAnswer = event.target.value
+                          // 简答题也要标脏，否则只在选择题上起作用。
+                          dirty.current = true
                           setAnswers((current) => ({
                             ...current,
                             [question.questionId]: { ...value, textAnswer },

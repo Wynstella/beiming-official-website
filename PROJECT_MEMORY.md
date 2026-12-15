@@ -3734,3 +3734,97 @@ UPDATE resource_items SET visible_until = '2020-01-01T00:00:00Z' WHERE resource_
 2. 这个「列集必须覆盖」的不变量已写进 `docs/api-reference.md`，但**只有 resource 有测试守着**。
    `guide` / `material` / `online-map` 三个整包快照模块理论上风险低（整份 jsonb），
    但 `attendance` / `calendar` / `activity` / `community` 都是 record↔列映射，值得照同一条判据扫一遍。
+
+## 2026-12-15 下午：入服链路「前往考核 ⇄ 填申请」死循环，四处互相咬合
+
+花蝉报的现象是「申请表填的内容没法及时保存，流程反复卡在前往考核和填写申请之间」。
+看着像一个 bug，实际是**四处缺口互相咬合**，拆开只修一处都不通。全部结论来自
+真容器逐接口实测（`127.0.0.1:18135`），不是静态读码推断。
+
+### 缺口一：onboarding 永远是 IN_PROGRESS
+
+`PATCH /onboarding/me/direction` **只保存选择、不改 `app.status`**（它只在内存里
+写 `reviewDirection` / `serverType`）；把流程推到 `READY_FOR_EXAM` 的唯一动作是
+`POST /me/advance`。而前端 `advanceOnboarding` 在**全仓零调用点**（`grep` 只有
+`api/modules/account.ts:305` 的定义）。玩家选完方向，步骤链再也不前进。
+
+> 判据：`grep -rn "advanceOnboarding" frontend/src/` 只打印定义行 = 这个接口没人用。
+> 「接口存在」不等于「流程会走」，跨模块交接的推进动作最容易被漏。
+
+实测：admin 账号手动调一次 advance，`IN_PROGRESS → READY_FOR_EXAM` 立刻生效。
+`READY_FOR_EXAM` 之后再 `PATCH direction` 会返回 `409/43815 direction locked` ——
+这条正好证明前端必须**先 direction 后 advance**、且顺序不能反。
+
+### 缺口二：方向卷永远开不出来（wl- 号冒充 app- 号）
+
+`ExamPage.startExam` 取的 `applicationId` 来自
+`GET /whitelist/me/applications/current`（形如 `wl-1011`），而后端
+`ExamModule.handoff` 第一行是：
+
+```java
+if (!applicationId.startsWith("app-")) throw new ExamException(409, 43910, "onboarding not ready");
+```
+
+实测对照（同一账号、同一时刻）：
+
+| 传什么 | 结果 |
+|---|---|
+| `wl-1011` | `409` / `43910 onboarding not ready` |
+| `app-a919807a` | 越过这关，进到 `43916 retake requires approval`（方向卷没过要等放行） |
+
+**「越过 43910 变成 43916」就是修对了的证据** —— 不要以为 43916 是没修好。
+两个号都在 `WhitelistModule.view()` 里下发（`applicationId` 与
+`onboardingApplicationId`），名字太像，前端拿错的那个恰好是前排那个。
+
+### 缺口三：生电服提交申请必然 44010
+
+`WhitelistModule.createApplication` 对 `SURVIVAL` 多一道
+`directionExamPassed(userId, reviewDirection)`，只认 `stage=DIRECTION` 且
+`result=PASSED` 的那一场（刻意如此：防止拿通用卷冒充方向卷）。
+而前端 `passedExam` **不按 stage 过滤**，只要 `result=PASSED` 就显示「服规考核已通过」，
+按钮可点 → 点下去必 `409/44010`。这一侧又和「前往考核」互相挡，闭环形成。
+
+修法：`passedExam` 按服型过滤（`SURVIVAL` 认 `DIRECTION`、`MODPACK` 认 `GENERAL`），
+没有 `stage` 的老数据按 `DIRECTION`（与后端缺省一致）。
+
+### 缺口四：两处「草稿」都缺
+
+| | 现象 | 花蝉定的口径 | 落点 |
+|---|---|---|---|
+| 申请表 | 5 个 `useState` 纯内存，跳走即空 | 只存本机，不落服务器 | `localStorage`，key = `beiming:whitelist-draft:<userId>` |
+| 考试答案 | 只有手动「保存草稿」按钮 | 可以存，以免答案丢失 | 20 秒自动 `PUT .../answers` |
+
+申请表**没有走后端**是有依据的：`whitelist` 的 `APPLICATION_STATUSES` 里有 `DRAFT`，
+但 `createApplication` 一进来就置 `PENDING_REVIEW`，**没有任何写 DRAFT 的路径**；
+要加就得动状态机、契约和一批稳定测试，而花蝉要的只是「别丢字」。
+
+考试答案的服务端持久化 2026-12-14 已修好（`persistAnswerWrite` 补 `upsertSession`、
+`paperView` 回填 `answers`/`lastSavedAt`），这轮只是把前端补上自动保存。
+
+### 两个测试坑（都写进代码注释了）
+
+1. **`mockResolvedValueOnce` 只 `mockClear()` 清不掉队列。**
+   `getMyExamSessions.mockResolvedValueOnce(...)` 设的「下次返回」会漏给下一条用例，
+   表现为「我这条明明没给 PASSED，怎么页面说已通过」。必须 `mockReset()` 再设默认。
+2. **定时器闭包看到的是首帧的 `answers`。**
+   直接在 `setInterval` 里调 `answerPayload()` 会永远发初始的 `{}` ——
+   界面闪「已自动保存」、服务器那边把考生刚写的**覆盖成空数组**，比不存更糟。
+   必须 `answersRef.current = answers` 每帧同步，定时器读 ref。
+   红灯先验就是红的这一条（`expected 0 to be greater than 0`）。
+
+### 验收
+
+- 前端全量 **555/555**；ExamPage 33/33、OnboardingPage 7/7、WhitelistPage 8/8
+- `tsc -p tsconfig.app.json --noEmit` **0 错**
+- 新增 7 条用例全部先验红灯再转绿
+- `docs/api-reference.md` 补三条契约：direction 不改状态必须 advance、
+  exam 的 `applicationId` 口径（`app-` 不是 `wl-`）、whitelist 的 `examSessionId`
+  按服型对应轮次 + 草稿只存客户端
+
+### 下一步
+
+1. `ExamTakePage`（595 行、路由 `/exam/take/:sessionId` 已挂）**全仓零导航入口**，
+   `ExamPage` 是原地答题 —— 这个独立答题页等于没做。要么接上入口，要么删掉，别留着。
+2. 历史数据里 `wl-1011.onboardingApplicationId = 'app-2001'` 是**种子硬编码**，
+   不是该玩家真实的 onboarding 申请号（真实是 `app-a919807a`）。前端已改成读
+   onboarding 自己的 `app-` 号，但这类历史脏值不会自愈。

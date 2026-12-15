@@ -82,7 +82,7 @@ vi.mock('../../api/modules/account', () => ({
   supplementWhitelist: (applicationId: string, body: unknown) => supplementWhitelist(applicationId, body),
 }))
 
-let currentUser: { role: string } | null = { role: 'USER' }
+let currentUser: { role: string; userId?: string } | null = { role: 'USER', userId: 'usr_1' }
 vi.mock('../../store/authStore', () => ({
   useAuthStore: () => ({ user: currentUser }),
 }))
@@ -92,12 +92,20 @@ import { WhitelistPage } from './WhitelistPage'
 describe('WhitelistPage 双视图', () => {
   beforeEach(() => {
     cleanup()
+    // 本机草稿会跨用例残留 —— 每条用例都从干净的存储开始，
+    // 否则上一条写进去的 Steve_01 会漏到下一条，断言对象就不是本用例的输入。
+    window.localStorage.clear()
     getMyWhitelistApplications.mockClear()
     getAdminWhitelistApplications.mockClear()
+    // ⚠ getMyExamSessions 也必须重置：它用 mockResolvedValueOnce，
+    // 只 mockClear() 清不掉「下次返回」的队列，上一条的 PASSED 会漏给下一条。
+    getMyExamSessions.mockReset()
+    getMyExamSessions.mockResolvedValue({ items: [], page: 1, pageSize: 20, total: 0 })
+    createWhitelistApplication.mockClear()
   })
 
   it('普通玩家只看到申请表单，不调管理员接口', async () => {
-    currentUser = { role: 'USER' }
+    currentUser = { role: 'USER', userId: 'usr_1' }
     render(<MemoryRouter><WhitelistPage /></MemoryRouter>)
     expect(await screen.findByText('新建申请')).toBeTruthy()
     expect(screen.queryByText(/待审核的申请/)).toBeNull()
@@ -115,7 +123,7 @@ describe('WhitelistPage 双视图', () => {
   })
 
   it('普通玩家的申请进度按状态渲染「提交 → 审核 → 补材料 → 结果」四步', async () => {
-    currentUser = { role: 'USER' }
+    currentUser = { role: 'USER', userId: 'usr_1' }
     getMyWhitelistApplications.mockResolvedValueOnce(myApprovedPage)
     render(<MemoryRouter><WhitelistPage /></MemoryRouter>)
 
@@ -132,10 +140,11 @@ describe('WhitelistPage 双视图', () => {
   })
 
   it('提交申请时带上最近一次已通过的考核 sessionId', async () => {
-    currentUser = { role: 'USER' }
+    currentUser = { role: 'USER', userId: 'usr_1' }
     getMyExamSessions.mockResolvedValueOnce({
       items: [{
         sessionId: 'sess-passed-1',
+        stage: 'GENERAL',
         status: 'AUTO_PASSED',
         result: 'PASSED',
         createdAt: '2026-12-01T10:00:00Z',
@@ -147,10 +156,126 @@ describe('WhitelistPage 双视图', () => {
     render(<MemoryRouter><WhitelistPage /></MemoryRouter>)
 
     expect(await screen.findByText('服规考核已通过，可以提交申请。')).toBeTruthy()
+    // 整合包服只考通用卷，GENERAL 的 PASSED 就够 —— 这一条别被下面生电的口径改坏。
     fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
 
     await waitFor(() => expect(createWhitelistApplication).toHaveBeenCalled())
     const body = createWhitelistApplication.mock.calls[0][0] as Record<string, unknown>
     expect(body.examSessionId).toBe('sess-passed-1')
+  })
+
+  /**
+   * 2026-12-15 真 bug：生电服申请时后端要 `directionExamPassed(userId, reviewDirection)`
+   * —— 只认**方向卷**（stage=DIRECTION）的 PASSED，拿通用卷那场的 PASSED 会被
+   * `409/44010 direction exam not passed` 挡回去。而前端 `passedExam` 以前**不按 stage 过滤**，
+   * 于是页面写「服规考核已通过，可以提交申请」、按钮可点，点下去永远 44010。
+   * 这条用例钉住「生电只认方向卷」。
+   */
+  it('生电服：只有通用卷 PASSED 时不能当成已通过，按钮禁用', async () => {
+    currentUser = { role: 'USER', userId: 'usr_1' }
+    getMyExamSessions.mockResolvedValueOnce({
+      items: [{
+        sessionId: 'sess-general-1',
+        stage: 'GENERAL',
+        status: 'AUTO_PASSED',
+        result: 'PASSED',
+        createdAt: '2026-12-01T10:00:00Z',
+      }],
+      page: 1, pageSize: 20, total: 1,
+    })
+    render(<MemoryRouter><WhitelistPage /></MemoryRouter>)
+
+    // 默认服型是整合包，先切成原版生电服
+    await waitFor(() => expect(screen.getByRole('button', { name: '原版生电服' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '原版生电服' }))
+
+    // 文案按服型说清缺的是哪张卷（改文案后别再断言笼统那句）
+    expect(await screen.findByText(/尚未通过服规考核（生电服需要方向卷通过）/)).toBeTruthy()
+    const submit = screen.getByRole('button', { name: '提交申请' }) as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
+    expect(createWhitelistApplication).not.toHaveBeenCalled()
+  })
+
+  it('生电服：方向卷 PASSED 才算通过，提交时带的是方向卷 sessionId', async () => {
+    currentUser = { role: 'USER', userId: 'usr_1' }
+    getMyExamSessions.mockResolvedValueOnce({
+      items: [
+        { sessionId: 'sess-general-2', stage: 'GENERAL', status: 'AUTO_PASSED', result: 'PASSED', createdAt: '2026-12-01T10:00:00Z' },
+        { sessionId: 'sess-direction-2', stage: 'DIRECTION', status: 'AUTO_PASSED', result: 'PASSED', createdAt: '2026-12-02T10:00:00Z' },
+      ],
+      page: 1, pageSize: 20, total: 2,
+    })
+    render(<MemoryRouter><WhitelistPage /></MemoryRouter>)
+
+    await waitFor(() => expect(screen.getByRole('button', { name: '原版生电服' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '原版生电服' }))
+
+    expect(await screen.findByText('服规考核已通过，可以提交申请。')).toBeTruthy()
+    // 生电服强制填游戏昵称 —— 不填会在 handleCreate 里被拦下，测试就测不到 sessionId。
+    fireEvent.change(screen.getByPlaceholderText('3-16 位字母数字下划线'), { target: { value: 'SteveDir' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
+
+    await waitFor(() => expect(createWhitelistApplication).toHaveBeenCalled())
+    const body = createWhitelistApplication.mock.calls[0][0] as Record<string, unknown>
+    // 不能把通用卷那场递过去 —— 后端按 handoff 的 stage 再验一次，通用卷必被 44010。
+    expect(body.examSessionId).toBe('sess-direction-2')
+  })
+
+  /**
+   * 2026-12-15 花蝉定：申请表草稿只存**本机**（localStorage），不落服务器。
+   * 背景：填完游戏昵称/QQ 昵称/申请说明，被提示「先去考核」、点「前往考核」跳走，
+   * 回来全空 —— 用户报的就是这个。
+   */
+  it('申请表的输入会存进本机草稿，重新进入时自动填回', async () => {
+    currentUser = { role: 'USER', userId: 'usr_1' }
+    getMyExamSessions.mockResolvedValueOnce({ items: [], page: 1, pageSize: 20, total: 0 })
+    render(<MemoryRouter><WhitelistPage /></MemoryRouter>)
+
+    const nick = (await screen.findByPlaceholderText('3-16 位字母数字下划线')) as HTMLInputElement
+    const qq = screen.getByPlaceholderText('方便管理员核对') as HTMLInputElement
+    const note = screen.getByPlaceholderText(/简要说明想加入的服型与理由/) as HTMLTextAreaElement
+
+    fireEvent.change(nick, { target: { value: 'Steve_01' } })
+    fireEvent.change(qq, { target: { value: '小明' } })
+    fireEvent.change(note, { target: { value: '想进生电服学机器' } })
+
+    // 立刻落本机，不用等「保存」按钮（用户报的就是「无法及时保存」）
+    await waitFor(() => {
+      const raw = window.localStorage.getItem('beiming:whitelist-draft:usr_1')
+      expect(raw).toBeTruthy()
+      const parsed = JSON.parse(raw as string) as Record<string, string>
+      expect(parsed.mcName).toBe('Steve_01')
+      expect(parsed.qqNick).toBe('小明')
+      expect(parsed.note).toBe('想进生电服学机器')
+    })
+
+    // 重新进入（模拟切页回来）—— 三个输入应该已经被填回
+    cleanup()
+    getMyExamSessions.mockResolvedValue({ items: [], page: 1, pageSize: 20, total: 0 })
+    render(<MemoryRouter><WhitelistPage /></MemoryRouter>)
+    const nick2 = (await screen.findByPlaceholderText('3-16 位字母数字下划线')) as HTMLInputElement
+    await waitFor(() => expect(nick2.value).toBe('Steve_01'))
+    expect((screen.getByPlaceholderText('方便管理员核对') as HTMLInputElement).value).toBe('小明')
+    expect((screen.getByPlaceholderText(/简要说明想加入的服型与理由/) as HTMLTextAreaElement).value)
+      .toBe('想进生电服学机器')
+  })
+
+  it('提交成功后清掉本机草稿，不把过期内容留到下一次', async () => {
+    currentUser = { role: 'USER', userId: 'usr_1' }
+    getMyExamSessions.mockResolvedValueOnce({
+      items: [{ sessionId: 'sess-dir-3', stage: 'DIRECTION', status: 'AUTO_PASSED', result: 'PASSED', createdAt: '2026-12-02T10:00:00Z' }],
+      page: 1, pageSize: 20, total: 1,
+    })
+    render(<MemoryRouter><WhitelistPage /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByRole('button', { name: '原版生电服' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: '原版生电服' }))
+
+    const nick3 = (await screen.findByPlaceholderText('3-16 位字母数字下划线')) as HTMLInputElement
+    fireEvent.change(nick3, { target: { value: 'Steve_02' } })
+    await waitFor(() => expect(window.localStorage.getItem('beiming:whitelist-draft:usr_1')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
+    await waitFor(() => expect(createWhitelistApplication).toHaveBeenCalled())
+    await waitFor(() => expect(window.localStorage.getItem('beiming:whitelist-draft:usr_1')).toBeNull())
   })
 })

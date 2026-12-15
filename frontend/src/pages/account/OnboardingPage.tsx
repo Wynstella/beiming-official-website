@@ -34,6 +34,7 @@ import {
   confirmProfile,
   confirmRules,
   chooseDirection,
+  advanceOnboarding,
 } from '../../api/modules/account'
 import { ROUTES } from '../../constants/routes'
 import { DOC_SERVER_RULES } from '../../constants/rulesContent'
@@ -268,14 +269,29 @@ export function OnboardingPage() {
       '服务器守则已确认。',
     )
 
+  /**
+   * 保存服型与方向。
+   *
+   * ⚠ 2026-12-15 真 bug：`PATCH /me/direction` **只保存选择、不改状态**，把流程推到
+   * `READY_FOR_EXAM` 的唯一动作是 `POST /me/advance`。旧代码只调 direction，
+   * 全仓没有任何地方调 advance —— onboarding 永远停在 `IN_PROGRESS`，
+   * 方向卷那一步的步骤链也永远不前进，玩家走到「前往考核」就卡死。
+   *
+   * 两步不能合并成一个接口（后端把它们分开是有意的：direction 可以重选、advance 是锁定），
+   * 所以这里顺序调，方向存失败就不 advance（免得把半截状态推给后端）。
+   */
   const handleChooseDirection = () =>
     busyWrap(
-      () =>
-        chooseDirection({
+      async () => {
+        await chooseDirection({
           reviewDirection: serverType === 'MODPACK' ? 'GENERAL' : direction,
           serverType,
           idempotencyKey: newIdempotencyKey(),
-        }),
+        })
+        // 方向存成功后才推进；这一步会把服型锁定、状态转 READY_FOR_EXAM
+        // （整合包是 READY_FOR_WHITELIST，可以直接去交申请）。
+        await advanceOnboarding()
+      },
       serverType === 'MODPACK'
         ? '已保存。整合包服通过通用测试即放行白名单。'
         : '已保存。接下来完成方向考核。',

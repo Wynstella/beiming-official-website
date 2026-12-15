@@ -11,7 +11,7 @@
  * 否则玩家会以为提交完就进服了。
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PageLayout } from '../../components/layout/PageLayout'
 import { LoadingState } from '../../components/feedback/LoadingState'
@@ -46,6 +46,51 @@ import type {
 
 /** 服型：决定考核内容与绑定是否强制。 */
 type ServerType = 'SURVIVAL' | 'MODPACK'
+
+/**
+ * 申请表草稿 —— **只存本机**（花蝉 2026-12-15 定：草稿仅存在对方设备上，不用存服务器）。
+ *
+ * 背景：填完游戏昵称/QQ 昵称/申请说明，被提示「先去考核」、点「前往考核」跳走，
+ * 回来全空。用户报的就是这个。
+ *
+ * 存 `localStorage` 而不是后端，是有意的：
+ * - 后端 whitelist 有 `DRAFT` 状态常量，但**没有写入路径**（`createApplication` 一进来
+ *   就置 `PENDING_REVIEW`），要加草稿得改状态机、动契约和一批稳定测试；
+ * - 草稿本质是「还没提交的私人物」，换设备不需要带走。
+ *
+ * key 带 userId，避免同一台设备上多个账号串稿。字段就是表单那几项，
+ * 不存 `exams`/`passedExam` 这类服务端派生值（那些每次进页面都会重新拉）。
+ */
+const DRAFT_FIELDS = ['serverType', 'platform', 'mcName', 'qqNick', 'note'] as const
+type DraftField = (typeof DRAFT_FIELDS)[number]
+type Draft = Record<DraftField, string>
+
+const draftKey = (userId?: string) => `beiming:whitelist-draft:${userId || 'anonymous'}`
+
+function readDraft(userId?: string): Partial<Draft> {
+  try {
+    const raw = window.localStorage.getItem(draftKey(userId))
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as Partial<Draft>
+    const out: Partial<Draft> = {}
+    for (const field of DRAFT_FIELDS) {
+      const value = parsed[field]
+      if (typeof value === 'string') out[field] = value
+    }
+    return out
+  } catch {
+    // 存储被禁、配额满、或手改坏了的 JSON —— 一律当没草稿，不能因此打不开页面。
+    return {}
+  }
+}
+
+function clearDraft(userId?: string) {
+  try {
+    window.localStorage.removeItem(draftKey(userId))
+  } catch {
+    /* 清不掉也不影响主流程 */
+  }
+}
 
 /**
  * 平台下拉。顺序就是业务优先级（正版 > LittleSkin > 北冥皮肤站），
@@ -273,6 +318,53 @@ export function WhitelistPage() {
   const [supplementNote, setSupplementNote] = useState('')
   const [supplementing, setSupplementing] = useState(false)
 
+  /**
+   * 本机草稿：进页面先读回来（花蝉 2026-12-15 定，只存本机、不落服务器）。
+   *
+   * 放在挂载时读一次，不要写成「每次 user 变化都读」——那会在登录态刷新时
+   * 把用户正在敲的内容覆盖回去。`user?.id` 取不到（未登录/接口抖动）时按
+   * `anonymous` 存，也不能因此丢字。
+   */
+  const draftUserId = user?.userId
+  useEffect(() => {
+    const draft = readDraft(draftUserId)
+    if (draft.serverType) setServerType(draft.serverType as ServerType)
+    if (draft.platform) setPlatform(draft.platform)
+    if (draft.mcName) setMcName(draft.mcName)
+    if (draft.qqNick) setQqNick(draft.qqNick)
+    if (draft.note) setNote(draft.note)
+    // 只在挂载（或换账号）时读一次 —— 依赖 draftUserId 而不是整个 user。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftUserId])
+
+  /**
+   * 每次输入变化就落本机，不等「保存」按钮 —— 用户报的原话就是「无法及时保存草稿」。
+   * 写空值时也照写：玩家清空某个字段，本机草稿要跟着变，否则下次又被填回来。
+   *
+   * ⚠ 提交成功那一刻有个竞态：`handleCreate` 里先 `clearDraft()` 再 `setMcName('')`
+   * 等三个 setter，而这三个 setter 会让本 effect 再跑一遍 —— 把刚清掉的草稿
+   * **又按空字段写回去**，下次进页面就是一份看着像是没提交过的空稿（`serverType`
+   * 还留着、名字全空）。`submittedRef` 就是堵这个：一旦提交成功，本 effect 停止写盘，
+   * 直到玩家重新动输入才解除。
+   */
+  const submittedRef = useRef(false)
+  useEffect(() => {
+    // 提交成功后被清空的那一轮：三个 setter 都写到空值 → 跳过。
+    // 但只要玩家重新填出任何内容，就自动解除拦截，草稿照常落本机
+    // （他可能想再来一份申请，或者换个服型重填）。
+    if (submittedRef.current) {
+      if (mcName.trim() || qqNick.trim() || note.trim()) submittedRef.current = false
+      else return
+    }
+    try {
+      const draft: Draft = { serverType, platform, mcName, qqNick, note }
+      window.localStorage.setItem(draftKey(draftUserId), JSON.stringify(draft))
+    } catch {
+      // 隐私模式 / 配额满：写不进去也不能让页面炸，主流程照旧可提交。
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverType, platform, mcName, qqNick, note, draftUserId])
+
   useEffect(() => { run(() => getMyWhitelistApplications()) }, [run])
   // 创建申请必须带一次已通过的考核 sessionId（后端 400/40001 强校验）。
   // 不先取考核记录，玩家填完表单只会拿到一个看不懂的字段错误。
@@ -296,21 +388,44 @@ export function WhitelistPage() {
   // 生电服必须填游戏昵称；整合包可以不填
   const nameMissing = isSurvival && !mcName.trim()
 
-  // 取最近一次已通过的考核：后端建申请时要求 examSessionId，且会核对 userId 与 PASSED。
+  /**
+   * 取最近一次已通过的考核。
+   *
+   * ⚠ 2026-12-15 真 bug（生电服永远提交不了）：
+   * 后端建申请时要 `examSessionId`，且**生电服**还会再验一次
+   * `directionExamPassed(userId, reviewDirection)` —— 只认**方向卷**（`stage=DIRECTION`）
+   * 的 PASSED；拿通用卷那场的 PASSED 会被 `409/44010 direction exam not passed` 挡回。
+   * 而这里的 `passedExam` 以前**不按 stage 过滤**，只要有 PASSED 就当通过：
+   * 页面写「服规考核已通过，可以提交申请」、按钮可点，点下去永远 44010 ——
+   * 和「前往考核」互相挡，形成死循环。
+   *
+   * 口径按服型分：整合包（MODPACK）只考通用卷，认 GENERAL；生电（SURVIVAL）认 DIRECTION。
+   * 没有 `stage` 字段的老数据按 DIRECTION 处理（缺省语义与后端一致）。
+   */
   const passedExam = useMemo(() => {
-    const passed = (exams?.items ?? []).filter(
-      (session) => session.result === 'PASSED'
+    const passed = (exams?.items ?? []).filter((session) => {
+      const isPassed =
+        session.result === 'PASSED'
         || session.status === 'AUTO_PASSED'
-        || session.status === 'MANUAL_PASSED',
-    )
+        || session.status === 'MANUAL_PASSED'
+      if (!isPassed) return false
+      const stage = session.stage ?? 'DIRECTION'
+      return serverType === 'MODPACK' ? stage === 'GENERAL' : stage === 'DIRECTION'
+    })
     return [...passed].sort(
       (left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime(),
     )[0] ?? null
-  }, [exams])
+  }, [exams, serverType])
 
   const handleCreate = async () => {
     if (!passedExam) {
-      setFeedback({ tone: 'warn', text: '尚未通过服规考核，请先完成考核后再提交申请。' })
+      // 分服型说话：生电缺的是方向卷，整合包缺的是通用卷 —— 别再笼统说「服规考核」。
+      setFeedback({
+        tone: 'warn',
+        text: isSurvival
+          ? '还没通过方向考核，请先完成方向卷后再提交申请。'
+          : '还没通过通用测试，请先完成通用卷后再提交申请。',
+      })
       return
     }
     if (nameMissing) { setFeedback({ tone: 'warn', text: '原版生电服需要填写游戏昵称。' }); return }
@@ -333,6 +448,15 @@ export function WhitelistPage() {
       setFeedback(created?.status === 'APPROVED'
         ? { tone: 'ok', text: '申请已通过，白名单已发放，可以直接进服。' }
         : { tone: 'ok', text: '申请已提交，已进入待审核队列，审核结果会显示在下方进度中。' })
+      // 申请已经落地，本机草稿就该清掉 —— 不然下次进页面会把旧内容又填回来，
+      // 玩家会以为上次没提交成功。
+      // submittedRef 要先置位再清：清完之后三个 setter 会触发自动保存 effect，
+      // 不挡住的话它立刻把空字段写回去，草稿等于没清。
+      submittedRef.current = true
+      clearDraft(draftUserId)
+      setMcName('')
+      setQqNick('')
+      setNote('')
       notify.toast(created?.status === 'APPROVED' ? '白名单已发放，可以进服了' : '申请已提交，等人工复核')
       await run(() => getMyWhitelistApplications())
     } catch (e) {
@@ -498,7 +622,9 @@ export function WhitelistPage() {
                   ? '考核记录加载失败，请刷新页面后重试。'
                   : passedExam
                     ? '服规考核已通过，可以提交申请。'
-                    : '尚未通过服规考核。'}
+                    : isSurvival
+                      ? '尚未通过服规考核（生电服需要方向卷通过）。'
+                      : '尚未通过服规考核（整合包服需要通用卷通过）。'}
               {!examsLoading && !examsError && !passedExam && (
                 <Link to={ROUTES.MY_EXAMS} className="ml-1 underline underline-offset-2 hover:text-ochre">
                   前往考核

@@ -83,9 +83,10 @@ const defaultOnboardingSteps = () => ({
   ],
 })
 
-const getOnboardingProgress = vi.fn(async (): Promise<{ steps: Array<{ key: string; status: string }> }> =>
-  defaultOnboardingSteps(),
-)
+const getOnboardingProgress = vi.fn(async (): Promise<{
+  applicationId?: string | null
+  steps: Array<{ key: string; status: string }>
+}> => defaultOnboardingSteps())
 
 vi.mock('../../api/modules/account', () => ({
   getMyExamSessions: (params?: Record<string, unknown>) => getMyExamSessions(params),
@@ -253,6 +254,80 @@ describe('ExamPage 双视图', () => {
     expect(await screen.findByText(/先填一份入服申请/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: '开始考试' })).toBeNull()
     expect(screen.getByRole('link', { name: /去填「入服申请」/ })).toBeTruthy()
+  })
+
+  /**
+   * 2026-12-15 真 bug：方向卷永远开不出来。
+   *
+   * `POST /exams/me/sessions` 的 `applicationId` 要的是 **onboarding 申请号**（`app-`），
+   * 后端 handoff 第一行就 `if (!applicationId.startsWith("app-")) throw 409/43910`。
+   * 旧代码取的是 `GET /whitelist/me/applications/current` 的 `applicationId`（形如 `wl-1008`），
+   * 于是每次都撞 `43910 onboarding not ready`；而白名单申请又要 `passExam` 才让交，
+   * 两边互相挡，形成「前往考核 ⇄ 填申请」死循环（2026-12-15 真容器实测确认）。
+   */
+  it('方向卷的 applicationId 取 onboarding 的 app- 号，不能拿白名单的 wl- 号', async () => {
+    currentRole = 'USER'
+    // 通用卷已过 → 这一次会按 DIRECTION 出卷
+    getOnboardingProgress.mockResolvedValue({
+      applicationId: 'app-a919807a',
+      steps: [
+        { key: 'ACCOUNT_READY', status: 'COMPLETED' },
+        { key: 'MINECRAFT_BOUND', status: 'COMPLETED' },
+        { key: 'PROFILE_CONFIRMED', status: 'COMPLETED' },
+        { key: 'RULES_CONFIRMED', status: 'COMPLETED' },
+        { key: 'GENERAL_EXAM_PASSED', status: 'COMPLETED' },
+        { key: 'DIRECTION_SELECTED', status: 'COMPLETED' },
+        { key: 'EXAM_READY', status: 'AVAILABLE' },
+        { key: 'WHITELIST_READY', status: 'LOCKED' },
+      ],
+    })
+    // 白名单那份给的是 wl- 号：混用会 43910
+    getCurrentWhitelistApplication.mockResolvedValue({ applicationId: 'wl-1011', serverType: 'SURVIVAL' })
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+
+    fireEvent.click(await screen.findByRole('button', { name: '开始考试' }))
+    await waitFor(() => expect(createExamSession).toHaveBeenCalled())
+
+    const body = createExamSession.mock.calls[0][0] as Record<string, unknown>
+    expect(body.stage).toBe('DIRECTION')
+    expect(body.applicationId).toBe('app-a919807a')
+    expect(body.applicationId).not.toBe('wl-1011')
+  })
+
+  /**
+   * 2026-12-15 花蝉定：「考试内容答题内容可以存，以免答案丢失」。
+   * 以前只有手动「保存草稿」按钮 —— 答到一半切页/刷新，答案全没。
+   * 这条钉住「作答后 20 秒内自动推一次到服务器」。
+   */
+  it('作答后 20 秒自动把答案存到服务器，不用手动点保存草稿', async () => {
+    currentRole = 'USER'
+    getCurrentExamSession.mockResolvedValueOnce(currentSession)
+    // waitFor 在 fake timers 下不会自己推进，配 shouldAdvanceTime 让它跟真实时钟走；
+    // 定时器本身用 advanceTimersByTime 手动推。
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      render(<MemoryRouter><ExamPage /></MemoryRouter>)
+
+      fireEvent.click(await screen.findByRole('button', { name: '继续答题' }))
+      expect(await screen.findByText(/末影箱能否被活塞推动/)).toBeTruthy()
+
+      // 还没作答 → 定时器即使到点也不该发（不做空转）
+      vi.advanceTimersByTime(20000)
+      expect(saveExamAnswers).not.toHaveBeenCalled()
+
+      const radios = screen.getAllByRole('radio')
+      fireEvent.click(radios[1])
+      await waitFor(() => expect(screen.getByText(/已答 1 \/ 2 题/)).toBeTruthy())
+
+      vi.advanceTimersByTime(20000)
+      await waitFor(() => expect(saveExamAnswers).toHaveBeenCalled())
+      const [, body] = saveExamAnswers.mock.calls[0] as [string, Record<string, unknown>]
+      expect((body.answers as unknown[]).length).toBeGreaterThan(0)
+      // 自动保存不能悄悄占用 examBusy（那是切页/交卷的忙碌态）
+      expect(screen.getByRole('button', { name: '提交试卷' })).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('有进行中的考试时继续答题，选完选项提交会调 submitExam', async () => {
