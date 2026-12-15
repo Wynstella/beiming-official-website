@@ -28,7 +28,16 @@ import { InkStroke } from '../../components/common/InkStroke'
 import { closeMyTicket, createMyTicket, getMyTicket, getMyTickets, replyMyTicket } from '../../api/modules/community'
 import { get } from '../../api/client'
 import { describeApiError } from '../../api/errorMessages'
-import type { PageResult } from '../../types/api'
+import { ApiError, type PageResult } from '../../types/api'
+
+/** describeApiError 收的是 (code, message)；直接把 err 对象塞进去会变成「错误码 undefined」。 */
+function ticketErrorText(err: unknown, fallback: string): string {
+  if (err instanceof ApiError) return describeApiError(err.code, err.message)
+  if (err && typeof err === 'object' && 'message' in err) {
+    return String((err as { message?: unknown }).message ?? fallback) || fallback
+  }
+  return fallback
+}
 
 const PAGE_SIZE = 10
 
@@ -140,7 +149,7 @@ export function MyTicketsPage() {
         setTotal(pageData?.total ?? 0)
       })
       .catch((err) => {
-        if (alive) setError(describeApiError(err as never) || '工单列表暂时取不到。')
+        if (alive) setError(ticketErrorText(err, '工单列表暂时取不到。'))
       })
       .finally(() => {
         if (alive) setLoading(false)
@@ -214,7 +223,7 @@ export function MyTicketsPage() {
       setPage(1)
       load()
     } catch (err) {
-      setNotice(describeApiError(err as never) || '提交失败，稍后再试。')
+      setNotice(ticketErrorText(err, '提交失败，稍后再试。'))
     } finally {
       setSubmitting(false)
     }
@@ -236,7 +245,7 @@ export function MyTicketsPage() {
       setDetail(fresh)
       load()
     } catch (err) {
-      setNotice(describeApiError(err as never) || '回复没发出去，稍后再试。')
+      setNotice(ticketErrorText(err, '回复没发出去，稍后再试。'))
     } finally {
       setReplying(false)
     }
@@ -250,7 +259,7 @@ export function MyTicketsPage() {
       setDetail(fresh)
       load()
     } catch (err) {
-      setNotice(describeApiError(err as never) || '关闭失败，稍后再试。')
+      setNotice(ticketErrorText(err, '关闭失败，稍后再试。'))
     }
   }
 

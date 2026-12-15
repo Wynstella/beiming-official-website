@@ -988,6 +988,12 @@ PostgreSQL 是 `attendance` 正式持久化验收依据。成功写接口必须�
 
 写接口幂等使用请求体内 `idempotencyKey`，作用域按操作类型区分，格式为调用者身份加动作加目标标识加幂等键。同一操作者、同一作用域、同一幂等键和同一请求指纹必须返回原响应；同键不同指纹返回 `409/43914`。
 
+**字段清空语义（2026-12-15 补，适用于 guide / content / changelog 等所有 PATCH 类接口）**：PATCH 请求体里**不出现某个键**时后端按「保留旧值」处理（`GuideModule.optionalString` 在 `!body.containsKey(key)` 时返回旧值；`ContentModule` 同理；`ChangelogModule.text()` 只在值为 `null` 时回落旧值）。因此：
+
+- 要**清空**一个可选文本字段（`summary`、`body`、`description` 等），前端必须显式传**空字符串 `''`**，不能写 `value.trim() || undefined` —— 那会让键在 JSON 序列化后消失，后端保留旧值，用户以为清空了其实没改。
+- 要**清空** `categoryId`，前端必须显式传 `null`；传 `''` 会被 `ContentModule.validateCategoryAndTags` 当成 categoryId 去查分类而返回 `404/43401 category not found`。
+- 前端编辑页的保存载荷按此写；`docs/api-reference.md` 的接口契约以本段为准。
+
 错误码保持现有语义：字段校验失败 `400/40001`，分页非法 `400/40002`，排序非法 `400/40003`，未登录 `401/41000`，token 格式错误 `401/41003`，角色不足 `403/42001`，指南不存在 `404/43900`，分类不存在 `404/43901`，版本不存在 `404/43902`，入口不存在 `404/43903`，反馈不存在 `404/43904`，状态冲突 `409/43910`，slug 或分类或入口冲突 `409/43911`，规则版本冲突 `409/43913`，幂等冲突 `409/43914`，分类或入口仍被使用 `409/43915`，auth 依赖不可用或超时或结构不兼容分别返回 `502/46940`、`504/46941` 和 `502/46942`，profile 依赖不可用或超时或结构不兼容分别返回 `502/46950`、`504/46951` 和 `502/46952`，notification 不可用或超时分别返回 `502/46960` 和 `504/46961`，审计写入失败 `500/51901`，反馈审计写入失败 `500/51900`。
 
 `guide` 当前只完成接口、契约测试和依赖降级边界，尚未进入正式 PostgreSQL 持久化阶段：`backend/src/main/resources/db/migration` 下没有 `guide` 迁移，`GET /admin/ops/summary` 自报 `PERSISTENT_STORAGE_NOT_ENABLED`。按仓库开发闭环，`guide` 的正式验收必须在补齐 Flyway 迁移、把契约测试升级为 `SpringBootTest` 加 `RANDOM_PORT` 的真实 HTTP 加 SQL 校验后重新完成，验收口径与其他已落库模块一致：业务表写入、`app_audit_logs`、`app_request_logs`、`app_idempotency_records` 同事务提交，并在测试日志输出 `SQL evidence`。
