@@ -44,8 +44,8 @@ import type {
   WhitelistStatus,
 } from '../../types/view-models'
 
-/** 服型：决定考核内容与绑定是否强制。 */
-type ServerType = 'SURVIVAL' | 'MODPACK'
+/** 服型：决定考核内容与绑定是否强制。GUEST = 其他服游客（2026-12-15 补，与 onboarding 对齐）。 */
+type ServerType = 'SURVIVAL' | 'MODPACK' | 'GUEST'
 
 /**
  * 申请表草稿 —— **只存本机**（花蝉 2026-12-15 定：草稿仅存在对方设备上，不用存服务器）。
@@ -112,6 +112,11 @@ const SERVER_TYPES: { value: ServerType; title: string; hint: string }[] = [
     value: 'SURVIVAL',
     title: '原版生电服',
     hint: '需通过生电服服规考核，再由管理员人工审核；游戏账号必填',
+  },
+  {
+    value: 'GUEST',
+    title: '其他服游客',
+    hint: '通用卷之后考一张见习方向卷，再由管理员人工审核；白名单时长由管理员选定',
   },
 ]
 
@@ -410,6 +415,8 @@ export function WhitelistPage() {
         || session.status === 'MANUAL_PASSED'
       if (!isPassed) return false
       const stage = session.stage ?? 'DIRECTION'
+      // 整合包只考通用卷（GENERAL）；生电与游客都认方向卷（DIRECTION）。
+      // 游客的方向卷由后端 directionExamPassed(userId, TRAINEE) 复核，这里只按 stage 过滤。
       return serverType === 'MODPACK' ? stage === 'GENERAL' : stage === 'DIRECTION'
     })
     return [...passed].sort(
@@ -424,7 +431,9 @@ export function WhitelistPage() {
         tone: 'warn',
         text: isSurvival
           ? '还没通过方向考核，请先完成方向卷后再提交申请。'
-          : '还没通过通用测试，请先完成通用卷后再提交申请。',
+          : serverType === 'GUEST'
+            ? '还没通过见习方向卷，请先完成见习方向卷后再提交申请。'
+            : '还没通过通用测试，请先完成通用卷后再提交申请。',
       })
       return
     }
@@ -624,7 +633,9 @@ export function WhitelistPage() {
                     ? '服规考核已通过，可以提交申请。'
                     : isSurvival
                       ? '尚未通过服规考核（生电服需要方向卷通过）。'
-                      : '尚未通过服规考核（整合包服需要通用卷通过）。'}
+                      : serverType === 'GUEST'
+                        ? '尚未通过服规考核（游客需要见习方向卷通过）。'
+                        : '尚未通过服规考核（整合包服需要通用卷通过）。'}
               {!examsLoading && !examsError && !passedExam && (
                 <Link to={ROUTES.MY_EXAMS} className="ml-1 underline underline-offset-2 hover:text-ochre">
                   前往考核

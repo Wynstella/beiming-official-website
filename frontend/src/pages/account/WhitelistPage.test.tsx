@@ -278,4 +278,43 @@ describe('WhitelistPage 双视图', () => {
     await waitFor(() => expect(createWhitelistApplication).toHaveBeenCalled())
     await waitFor(() => expect(window.localStorage.getItem('beiming:whitelist-draft:usr_1')).toBeNull())
   })
+
+  /**
+   * 2026-12-15 真 bug：onboarding 可选 GUEST，但 WhitelistPage 只有 MODPACK | SURVIVAL，
+   * 游客填不了申请。方案 A：加 GUEST 选项，认 stage=DIRECTION 的 PASSED（后端复核 TRAINEE）。
+   */
+  it('游客服型可选，方向卷 PASSED 才可提交，且提交时 serverType=GUEST', async () => {
+    currentUser = { role: 'USER', userId: 'usr_1' }
+    getMyExamSessions.mockResolvedValueOnce({
+      items: [
+        { sessionId: 'sess-guest-dir', stage: 'DIRECTION', status: 'AUTO_PASSED', result: 'PASSED', createdAt: '2026-12-02T10:00:00Z' },
+      ],
+      page: 1, pageSize: 20, total: 1,
+    })
+    render(<MemoryRouter><WhitelistPage /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByRole('button', { name: /其他服游客/ })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /其他服游客/ }))
+    expect(await screen.findByText('服规考核已通过，可以提交申请。')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '提交申请' }))
+    await waitFor(() => expect(createWhitelistApplication).toHaveBeenCalled())
+    const body = createWhitelistApplication.mock.calls[0][0] as Record<string, unknown>
+    expect(body.serverType).toBe('GUEST')
+    expect(body.examSessionId).toBe('sess-guest-dir')
+  })
+
+  it('游客服型：只有通用卷 PASSED 不算通过，按钮禁用', async () => {
+    currentUser = { role: 'USER', userId: 'usr_1' }
+    getMyExamSessions.mockResolvedValueOnce({
+      items: [
+        { sessionId: 'sess-general-g', stage: 'GENERAL', status: 'AUTO_PASSED', result: 'PASSED', createdAt: '2026-12-01T10:00:00Z' },
+      ],
+      page: 1, pageSize: 20, total: 1,
+    })
+    render(<MemoryRouter><WhitelistPage /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByRole('button', { name: /其他服游客/ })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /其他服游客/ }))
+    expect(await screen.findByText(/尚未通过服规考核（游客需要见习方向卷通过）/)).toBeTruthy()
+    const submit = screen.getByRole('button', { name: '提交申请' }) as HTMLButtonElement
+    expect(submit.disabled).toBe(true)
+  })
 })

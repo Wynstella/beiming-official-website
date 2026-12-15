@@ -6,11 +6,13 @@
  */
 
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
 import { register, sendRegisterEmailCode } from '../../api/modules/account'
 import { ApiError } from '../../types/api'
 import { describeApiError } from '../../api/errorMessages'
 import { img } from '../../constants/images'
+import { ROUTES } from '../../constants/routes'
 
 /**
  * 与后端 AuthModule.validatePassword 对齐的密码判定。
@@ -49,6 +51,7 @@ interface RegisterPageContentProps {
 
 export function RegisterPageContent({ onClose, onSwitchToLogin }: RegisterPageContentProps) {
   const { login: setLogin } = useAuth()
+  const navigate = useNavigate()
   // 昵称提到第一位：社区里显示的中文名字
   const [displayName, setDisplayName] = useState('')
   // 用户名即游戏昵称，同一份数据，不再分两个字段
@@ -164,10 +167,15 @@ export function RegisterPageContent({ onClose, onSwitchToLogin }: RegisterPageCo
         setLogin(result.token, result.user)
         // 弹窗别立刻消失：先说一句再关。否则用户会觉得「点了没反应」，
         // 分不清是成功了还是页面卡住。800ms 够读完这行字。
+        //
+        // 2026-12-15：注册完直接进「入服流程」（/me/onboarding），不再关册回首页。
+        // 此前首页没有任何 onboarding 入口，新玩家注册完就迷路，唯一路径是
+        // 侧栏「考核」→考核台→下一步卡片→「去完成准入登记」。
         setOk('注册成功，正在进入…')
         window.setTimeout(() => {
           onClose()
           setOk('')
+          navigate(ROUTES.ONBOARDING, { replace: true })
         }, 800)
       } catch (e) {
         // 必须把后端的具体原因带出来（邀请码已用尽 / 用户名已占用 / 网络不通），

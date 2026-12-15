@@ -24,11 +24,13 @@ export function LoginPage() {
   const from = (location.state as LoginLocationState | null)?.from ?? ROUTES.HOME
 
   // 登录成功后回跳来源页；已在登录态直接访问 /login 也回跳
+  // 2026-12-15：注册册不在这里抢跳 —— 注册成功后由 RegisterPageContent 在 800ms
+  // 提示之后跳 /me/onboarding；这里若立刻 navigate(from) 会先闪一下首页再被带走。
   useEffect(() => {
-    if (isAuthenticated) {
+    if (isAuthenticated && mode === 'login') {
       navigate(from, { replace: true })
     }
-  }, [isAuthenticated, from, navigate])
+  }, [isAuthenticated, from, navigate, mode])
 
   const close = () => navigate(from, { replace: true })
 

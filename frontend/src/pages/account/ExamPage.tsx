@@ -415,6 +415,13 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
       return '管理员要求补充作答，回到这份卷子补交就行。'
     }
     if (recentSession?.result === 'FAILED') {
+      // 2026-12-15 方案 B：通用卷全客观、自动判分，没过直接重考；只有方向卷才要管理员放行。
+      // 以前不分轮次，通用卷没过也写「需要管理员放行」——和实际行为相反。
+      // 老数据没有 stage 字段时按方向卷处理（与后端缺省语义一致），所以只认显式 GENERAL。
+      const generalRound = recentSession.stage === 'GENERAL'
+      if (generalRound) {
+        return '客观题，原版生电与整合包共用同一套卷。提交后即时判分；未通过可立即重新参加，无需申请。'
+      }
       return recentSession.retakeAuthorized
         ? '管理员已经放行，可以重新开始考试。'
         : '这次没有通过，评分意见已经公布。需要管理员放行后才能重考，现在点也不会发卷。'
@@ -423,7 +430,7 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
       return '确认服务器守则并绑定游戏内 ID。这一步没有人工审核，提交后立即生效，随后即可参加通用测试。'
     }
     if (step?.key === 'general') {
-      return '客观题，原版生电与整合包共用同一套卷。提交后即时判分；未通过可于 24 小时后重新参加，无需申请。'
+      return '客观题，原版生电与整合包共用同一套卷。提交后即时判分；未通过可立即重新参加，无需申请。'
     }
     return '通过通用测试后按所选服务器分流：整合包服务器直接取得白名单；原版生电服务器另需方向考核与基础考核，由评审员人工批阅。'
   })()

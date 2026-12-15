@@ -35,7 +35,10 @@ import {
   confirmRules,
   chooseDirection,
   advanceOnboarding,
+  bindMinecraft,
 } from '../../api/modules/account'
+import { ApiError } from '../../types/api'
+import { FormField } from '../../components/forms/FormField'
 import { ROUTES } from '../../constants/routes'
 import { DOC_SERVER_RULES } from '../../constants/rulesContent'
 import { newIdempotencyKey } from '../../utils/idempotency'
@@ -98,6 +101,17 @@ const SERVER_TYPES: { value: ServerType; title: string; hint: string }[] = [
   },
 ]
 
+/**
+ * 绑定游戏内 ID 用的平台下拉 —— 与账号安全页同一套（顺序：正版 > LittleSkin > 北冥 > 离线）。
+ * 后端 `PUT /api/v1/auth/me/minecraft-binding` 的 Platform 枚举就是这四个。
+ */
+const MC_PLATFORMS = [
+  { value: 'MOJANG', label: 'Mojang 正版' },
+  { value: 'LITTLESKIN', label: 'LittleSkin 外置登录' },
+  { value: 'BEIMING', label: '北冥皮肤站' },
+  { value: 'OFFLINE', label: '离线服' },
+] as const
+
 /** 后端步骤 key → 人话。只在会停在上面的几步。 */
 const STEP_LABELS: Record<string, string> = {
   ACCOUNT_READY: '注册账号',
@@ -138,6 +152,10 @@ export function OnboardingPage() {
   const [busy, setBusy] = useState(false)
   /** 成功用 jade、失败用 cinnabar —— 旧版一律 text-jade，报错看着像成功。 */
   const [msg, setMsg] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
+  /** 绑定游戏内 ID 的内嵌表单（2026-12-15 方案 A：MINECRAFT_BOUND 步骤要有前端 UI）。 */
+  const [mcName, setMcName] = useState('')
+  const [mcPlatform, setMcPlatform] = useState<(typeof MC_PLATFORMS)[number]['value']>('MOJANG')
+  const [bindMsg, setBindMsg] = useState('')
 
   const refresh = useCallback(() => {
     run(() => getOnboardingProgress())
@@ -154,6 +172,10 @@ export function OnboardingPage() {
   )
 
   const hasApplication = Boolean(data?.applicationId)
+  // 后端 progress 恒返回 8 条步骤；拿不到 MINECRAFT_BOUND 这一条（老载荷/局部 mock）时不拦人，
+  // 按「已绑定」处理，别把老用户挡在绑定表单上。
+  const boundStep = (data?.steps ?? []).find((step) => step.key === 'MINECRAFT_BOUND')
+  const boundDone = boundStep ? boundStep.status === 'COMPLETED' : true
   const profileDone = stepDone('PROFILE_CONFIRMED')
   const rulesDone = stepDone('RULES_CONFIRMED')
   const generalDone = stepDone('GENERAL_EXAM_PASSED')
@@ -166,12 +188,15 @@ export function OnboardingPage() {
    */
   const phase = useMemo(() => {
     if (!hasApplication) return 'start' as const
+    // 2026-12-15：MINECRAFT_BOUND 原来没有前端步骤 —— 未绑定用户直接看到「确认个人资料」，
+    // 点下去吃 409/43813。绑定放在这一步内嵌完成（走 PUT /auth/me/minecraft-binding）。
+    if (!boundDone) return 'bind' as const
     if (!profileDone) return 'profile' as const
     if (!rulesDone) return 'rules' as const
     if (!generalDone) return 'exam' as const
     if (!directionDone) return 'direction' as const
     return 'done' as const
-  }, [hasApplication, profileDone, rulesDone, generalDone, directionDone])
+  }, [hasApplication, boundDone, profileDone, rulesDone, generalDone, directionDone])
 
   /** 左侧引导线的五段 —— 与右栏五个 phase 一一对应，名字必须一致。 */
   const timeline = useMemo(
@@ -181,6 +206,12 @@ export function OnboardingPage() {
         label: '准入登记',
         done: hasApplication,
         note: hasApplication ? '已登记' : '第一步',
+      },
+      {
+        key: 'bind',
+        label: '绑定游戏内 ID',
+        done: boundDone,
+        note: boundDone ? '已绑定' : hasApplication ? '待完成' : '先完成上一步',
       },
       {
         key: 'profile',
@@ -209,7 +240,7 @@ export function OnboardingPage() {
         note: directionDone ? '已选择' : generalDone ? '待选择' : '通过通用测试后开放',
       },
     ],
-    [hasApplication, profileDone, rulesDone, generalDone, directionDone],
+    [hasApplication, boundDone, profileDone, rulesDone, generalDone, directionDone],
   )
 
   /**
@@ -219,7 +250,9 @@ export function OnboardingPage() {
   const currentTimelineKey =
     phase === 'start'
       ? 'start'
-      : phase === 'profile'
+      : phase === 'bind'
+        ? 'bind'
+        : phase === 'profile'
         ? 'profile'
         : phase === 'rules'
           ? 'rules'
@@ -249,7 +282,32 @@ export function OnboardingPage() {
   }
 
   const handleStart = () =>
-    busyWrap(() => startOnboarding(), '准入登记已建立，下一步确认个人资料。')
+    busyWrap(() => startOnboarding(), '准入登记已建立，下一步绑定游戏内 ID。')
+
+  /**
+   * 绑定游戏内 ID（2026-12-15）：复用账号安全页同一个接口 `PUT /auth/me/minecraft-binding`。
+   * 昵称规则与 Minecraft 一致：3-16 位字母数字下划线；不合格本地拦下，不浪费一次请求。
+   */
+  const handleBind = async () => {
+    setBindMsg('')
+    const name = mcName.trim()
+    if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) {
+      setBindMsg('游戏昵称需 3-16 位，只能用字母、数字、下划线')
+      return
+    }
+    setBusy(true)
+    try {
+      await bindMinecraft({ minecraftName: name, minecraftPlatform: mcPlatform })
+      setMcName('')
+      setMsg({ tone: 'ok', text: '游戏内 ID 已绑定。' })
+      refresh()
+    } catch (e) {
+      // 43102 = 该平台查不到这个名字；把后端原因带出来，别只说「绑定失败」
+      setBindMsg(e instanceof ApiError ? e.message : '绑定失败，请稍后重试')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const handleConfirmProfile = () =>
     busyWrap(
@@ -283,8 +341,11 @@ export function OnboardingPage() {
   const handleChooseDirection = () =>
     busyWrap(
       async () => {
+        // 2026-12-15 方案 A：游客（GUEST）方向固定为见习 TRAINEE，不显示五个方向让游客挑；
+        // 后端 PATCH /me/direction 对 GUEST + 非 TRAINEE 回 400/40001。
         await chooseDirection({
-          reviewDirection: serverType === 'MODPACK' ? 'GENERAL' : direction,
+          reviewDirection:
+            serverType === 'MODPACK' ? 'GENERAL' : serverType === 'GUEST' ? 'TRAINEE' : direction,
           serverType,
           idempotencyKey: newIdempotencyKey(),
         })
@@ -294,7 +355,9 @@ export function OnboardingPage() {
       },
       serverType === 'MODPACK'
         ? '已保存。整合包服通过通用测试即放行白名单。'
-        : '已保存。接下来完成方向考核。',
+        : serverType === 'GUEST'
+          ? '已保存。接下来完成见习方向卷，再等管理员审核。'
+          : '已保存。接下来完成方向考核。',
     )
 
   const currentHint = SERVER_TYPES.find((t) => t.value === serverType)?.hint ?? ''
@@ -421,6 +484,57 @@ export function OnboardingPage() {
                     >
                       {busy ? '正在建立…' : '开始准入登记'}
                     </button>
+                  </>
+                )}
+
+                {phase === 'bind' && (
+                  <>
+                    <h2 className="mt-2 font-display text-lg text-text-primary">绑定游戏内 ID</h2>
+                    <p className="mt-2 max-w-prose text-[13.5px] leading-[2.2] text-text-secondary">
+                      选平台、填游戏昵称，服务端会按平台去查 UUID。绑定完成后才能确认个人资料。
+                    </p>
+                    <div className="mt-4 flex flex-wrap items-end gap-3">
+                      <FormField label="平台">
+                        <select
+                          value={mcPlatform}
+                          onChange={(e) =>
+                            setMcPlatform(e.target.value as (typeof MC_PLATFORMS)[number]['value'])
+                          }
+                          className="bg-surface-dark border border-ink-600 text-text-primary px-3 py-1 text-sm rounded-md outline-none focus:border-indigo"
+                        >
+                          {MC_PLATFORMS.map((p) => (
+                            <option key={p.value} value={p.value}>{p.label}</option>
+                          ))}
+                        </select>
+                      </FormField>
+                      <FormField label="游戏昵称">
+                        <input
+                          type="text"
+                          value={mcName}
+                          onChange={(e) => setMcName(e.target.value)}
+                          placeholder="3-16 位字母数字下划线"
+                          className="bg-surface-dark border border-ink-600 text-text-primary px-3 py-1 text-sm rounded-md outline-none focus:border-indigo w-56"
+                        />
+                      </FormField>
+                      <button
+                        type="button"
+                        onClick={() => void handleBind()}
+                        disabled={busy}
+                        className="btn-ink text-sm disabled:opacity-40"
+                      >
+                        {busy ? '绑定中…' : '绑定游戏内 ID'}
+                      </button>
+                    </div>
+                    {bindMsg && (
+                      <p role="status" className="mt-3 text-xs text-cinnabar">{bindMsg}</p>
+                    )}
+                    <p className="mt-3 text-[11px] text-text-muted">
+                      绑定错了？之后可在
+                      <Link to={ROUTES.SECURITY} className="mx-1 underline underline-offset-2 hover:text-indigo">
+                        账号安全
+                      </Link>
+                      里解绑重绑。
+                    </p>
                   </>
                 )}
 
@@ -551,6 +665,11 @@ export function OnboardingPage() {
                     {serverType === 'MODPACK' ? (
                       <p className="mt-5 rounded-md bg-ink/[0.03] px-4 py-3 text-xs leading-relaxed text-text-secondary">
                         整合包服不分方向，走通用卷即可。红石 / 建筑 / 后勤 / 见习是原版生电服的方向。
+                      </p>
+                    ) : serverType === 'GUEST' ? (
+                      <p className="mt-5 rounded-md bg-ink/[0.03] px-4 py-3 text-xs leading-relaxed text-text-secondary">
+                        其他服游客方向固定为「见习」：通用卷之后考一张基础见习方向卷，再由管理员人工审核，
+                        通过后给 1 天到永久的白名单。不需要选方向。
                       </p>
                     ) : (
                       <>

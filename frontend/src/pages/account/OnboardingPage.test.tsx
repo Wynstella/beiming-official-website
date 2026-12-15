@@ -26,6 +26,7 @@ const confirmProfile = vi.fn(async (_b: unknown) => ({}))
 const confirmRules = vi.fn(async (_b: unknown) => ({}))
 const chooseDirection = vi.fn(async (_b: unknown) => ({}))
 const advanceOnboarding = vi.fn(async (_b?: unknown) => ({}))
+const bindMinecraft = vi.fn(async (_b: unknown) => ({}))
 
 vi.mock('../../api/modules/account', () => ({
   getOnboardingProgress: () => getOnboardingProgress(),
@@ -34,6 +35,7 @@ vi.mock('../../api/modules/account', () => ({
   confirmRules: (b: unknown) => confirmRules(b),
   chooseDirection: (b: unknown) => chooseDirection(b),
   advanceOnboarding: (b?: unknown) => advanceOnboarding(b),
+  bindMinecraft: (b: unknown) => bindMinecraft(b),
 }))
 
 import { OnboardingPage } from './OnboardingPage'
@@ -66,6 +68,8 @@ describe('OnboardingPage 入服流程', () => {
     chooseDirection.mockImplementation(async () => ({}))
     advanceOnboarding.mockClear()
     advanceOnboarding.mockImplementation(async () => ({}))
+    bindMinecraft.mockClear()
+    bindMinecraft.mockImplementation(async () => ({}))
   })
 
   it('未登记时只显示「开始准入登记」，不出现保存方向按钮', async () => {
@@ -180,5 +184,110 @@ describe('OnboardingPage 入服流程', () => {
 
     await waitFor(() => expect(screen.getByText('direction locked')).toBeInTheDocument())
     expect(advanceOnboarding).not.toHaveBeenCalled()
+  })
+
+  /**
+   * 2026-12-15 真 bug：MINECRAFT_BOUND 步骤前端没有 UI，未绑定用户看到「确认个人资料」，
+   * 点下去吃 409/43813。方案 A：在 onboarding 页内嵌绑定表单（复用 bindMinecraft）。
+   */
+  it('已登记但未绑定游戏内 ID → 显示绑定表单而不是「确认并继续」', async () => {
+    getOnboardingProgress.mockImplementation(async () => ({
+      currentStep: 'MINECRAFT_BOUND',
+      status: 'IN_PROGRESS',
+      applicationId: 'app-1',
+      displayNameSnapshot: '新玩家',
+      minecraftBindingSnapshot: null,
+      steps: [
+        STEP('ACCOUNT_READY', 'COMPLETED'),
+        STEP('MINECRAFT_BOUND', 'BLOCKED'),
+        STEP('PROFILE_CONFIRMED', 'LOCKED'),
+      ],
+    }))
+    renderPage()
+    await waitFor(() => expect(screen.getByRole('heading', { name: '绑定游戏内 ID' })).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: /绑定/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /确认并继续/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /保存选择/ })).not.toBeInTheDocument()
+  })
+
+  it('绑定表单填平台与昵称后调 bindMinecraft，并刷新进度', async () => {
+    getOnboardingProgress.mockImplementation(async () => ({
+      currentStep: 'MINECRAFT_BOUND',
+      status: 'IN_PROGRESS',
+      applicationId: 'app-1',
+      displayNameSnapshot: '新玩家',
+      minecraftBindingSnapshot: null,
+      steps: [
+        STEP('ACCOUNT_READY', 'COMPLETED'),
+        STEP('MINECRAFT_BOUND', 'BLOCKED'),
+        STEP('PROFILE_CONFIRMED', 'LOCKED'),
+      ],
+    }))
+    renderPage()
+    const nick = await screen.findByPlaceholderText('3-16 位字母数字下划线')
+    fireEvent.change(nick, { target: { value: 'Steve_01' } })
+    const before = getOnboardingProgress.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: /绑定/ }))
+
+    await waitFor(() => expect(bindMinecraft).toHaveBeenCalledTimes(1))
+    const body = bindMinecraft.mock.calls[0][0] as Record<string, unknown>
+    expect(body.minecraftName).toBe('Steve_01')
+    expect(body.minecraftPlatform).toBe('MOJANG')
+    await waitFor(() => expect(getOnboardingProgress.mock.calls.length).toBeGreaterThan(before))
+  })
+
+  it('绑定表单昵称不合法时拦在本地，不调接口', async () => {
+    getOnboardingProgress.mockImplementation(async () => ({
+      currentStep: 'MINECRAFT_BOUND',
+      status: 'IN_PROGRESS',
+      applicationId: 'app-1',
+      displayNameSnapshot: '新玩家',
+      minecraftBindingSnapshot: null,
+      steps: [
+        STEP('ACCOUNT_READY', 'COMPLETED'),
+        STEP('MINECRAFT_BOUND', 'BLOCKED'),
+      ],
+    }))
+    renderPage()
+    const nick = await screen.findByPlaceholderText('3-16 位字母数字下划线')
+    fireEvent.change(nick, { target: { value: 'ab' } })
+    fireEvent.click(screen.getByRole('button', { name: /绑定/ }))
+    await waitFor(() => expect(screen.getByText(/游戏昵称需 3-16 位/)).toBeInTheDocument())
+    expect(bindMinecraft).not.toHaveBeenCalled()
+  })
+
+  /**
+   * 2026-12-15 真 bug：onboarding 可选 GUEST，但后端没锁方向；方案 A：
+   * 游客方向固定 TRAINEE（见习），前端不显示五个方向让游客选，提交 reviewDirection=TRAINEE。
+   */
+  it('选「其他服游客」时不显示五个方向，保存时提交 TRAINEE', async () => {
+    getOnboardingProgress.mockImplementation(async () => ({
+      currentStep: 'DIRECTION_SELECTED',
+      status: 'IN_PROGRESS',
+      applicationId: 'app-1',
+      displayNameSnapshot: '新玩家',
+      rules: { ruleContentId: 'rule-1', ruleVersion: 'v3', ruleTitle: '服务器守则' },
+      steps: [
+        STEP('ACCOUNT_READY', 'COMPLETED'),
+        STEP('MINECRAFT_BOUND', 'COMPLETED'),
+        STEP('PROFILE_CONFIRMED', 'COMPLETED'),
+        STEP('RULES_CONFIRMED', 'COMPLETED'),
+        STEP('GENERAL_EXAM_PASSED', 'COMPLETED'),
+        STEP('DIRECTION_SELECTED', 'AVAILABLE'),
+      ],
+    }))
+    renderPage()
+    await waitFor(() => expect(screen.getByRole('button', { name: /其他服游客/ })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /其他服游客/ }))
+    // 五个方向（红石/建筑/后勤/见习/交流）不该再让游客挑
+    expect(screen.queryByRole('button', { name: /红石/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /交流/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '保存选择' }))
+
+    await waitFor(() => expect(chooseDirection).toHaveBeenCalledTimes(1))
+    const body = chooseDirection.mock.calls[0][0] as Record<string, unknown>
+    expect(body.serverType).toBe('GUEST')
+    expect(body.reviewDirection).toBe('TRAINEE')
+    await waitFor(() => expect(advanceOnboarding).toHaveBeenCalledTimes(1))
   })
 })

@@ -577,6 +577,9 @@ describe('进服全流程状态矩阵', () => {
     render(<MemoryRouter><ExamPage /></MemoryRouter>)
     // 通用卷全客观、自动判分，没过可以直接再来，不需要放行
     expect(await screen.findByRole('button', { name: '开始考试' })).toBeTruthy()
+    // 2026-12-15 方案 B：文案不得再写「24 小时后重新参加」——后端没有冷却，口径是立即重考
+    expect(screen.getByText(/未通过可立即重新参加/)).toBeInTheDocument()
+    expect(screen.queryByText(/24 小时/)).toBeNull()
   })
 
   // ⑥ 通用卷通过 → 进第 3 步，但还没选方向
