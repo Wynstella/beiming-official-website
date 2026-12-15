@@ -216,4 +216,45 @@ describe('指南管理 · 写入口', () => {
     expect(await screen.findByText('请求失败，请稍后重试。')).toBeTruthy()
     expect(screen.queryByText('没有匹配的指南')).toBeNull()
   })
+
+  it('已归档 / 已删除的文章打开后表单只读，不再让人点了保存才吃 409/43910', async () => {
+    // 后端 patchArticle 对 ARCHIVED / DELETED 直接回 409/43910；
+    // 后台列表会把它们列出来，所以表单必须锁住并说明原因。
+    h.listAdminGuides.mockResolvedValue({
+      items: [{ ...draftArticle, status: 'ARCHIVED' }],
+      page: 1,
+      pageSize: 100,
+      total: 1,
+    })
+    h.getAdminGuide.mockResolvedValue({ ...draftArticle, status: 'ARCHIVED' })
+
+    renderPage()
+    await screen.findByText('1.1 客户端安装')
+    fireEvent.click(screen.getByRole('button', { name: /1\.1 客户端安装/ }))
+
+    expect(await screen.findByText(/后端不接受修改/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '保存修改' })).toBeNull()
+    const bodyArea = document.querySelector('textarea')
+    expect(bodyArea?.disabled).toBe(true)
+  })
+
+  it('正文编辑区并排显示实时预览，改正文预览跟着变', async () => {
+    renderPage()
+    await screen.findByText('1.1 客户端安装')
+    fireEvent.click(screen.getByRole('button', { name: /1\.1 客户端安装/ }))
+
+    expect(await screen.findByText('实时预览')).toBeTruthy()
+    // Prose 把 1~2 级标题统一渲染成 h2，并剥掉 # 号
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 2, name: '安装' })).toBeTruthy()
+    })
+
+    const bodyArea = screen.getByDisplayValue('# 安装')
+    fireEvent.change(bodyArea, { target: { value: '## 新标题\n\n新正文' } })
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { level: 2, name: '新标题' })).toBeTruthy()
+    })
+    expect(screen.getByText('新正文')).toBeTruthy()
+  })
 })

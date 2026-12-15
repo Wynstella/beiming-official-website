@@ -158,7 +158,10 @@ export function MyGuidesDrawer({ onClose, onNotice }: Props) {
                             body: article.body ?? '',
                             summary: article.summary ?? '',
                             type: article.type,
-                            categoryId: article.categoryId ?? undefined,
+                            // `/me/articles` 不返回顶层 categoryId，只给 category.categoryId；
+                            // 只读 article.categoryId 会变成 undefined，编辑抽屉回退到第一个分类，
+                            // 一保存就把章节悄悄改掉了。
+                            categoryId: article.categoryId ?? article.category?.categoryId ?? undefined,
                             status: article.status,
                           })
                         }

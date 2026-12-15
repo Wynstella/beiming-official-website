@@ -89,7 +89,6 @@ export function GuideInlineEditor({
   const [title, setTitle] = useState(initialTitle)
   const [summary, setSummary] = useState(initialSummary)
   const [body, setBody] = useState(initialBody)
-  const [preview, setPreview] = useState(false)
   const bodyRef = useRef<HTMLTextAreaElement | null>(null)
 
   const [reason, setReason] = useState('')
@@ -147,11 +146,17 @@ export function GuideInlineEditor({
       setError('标题至少 2 个字')
       return
     }
+    if (!body.trim()) {
+      setError('正文不能为空，后端会拒绝保存')
+      return
+    }
     void run(
       () =>
         patchAdminGuide(guideId, {
           title: title.trim(),
-          summary: summary.trim() || undefined,
+          // 空串要照传：传 undefined 会被 JSON 丢掉，后端 containsKey("summary") 为 false，
+          // 摘要原样留着 —— 用户以为清空了，其实没改。
+          summary: summary.trim(),
           body,
           reason: reason.trim(),
         }),
@@ -191,14 +196,6 @@ export function GuideInlineEditor({
             onClick={save}
           >
             保存草稿
-          </button>
-          <button
-            type="button"
-            className="rounded-sm border border-rim px-3 py-1 text-[12.5px] text-text-secondary hover:border-indigo hover:text-indigo disabled:opacity-40"
-            disabled={busy}
-            onClick={() => setPreview((value) => !value)}
-          >
-            {preview ? '回到编辑' : '预览'}
           </button>
           <button
             type="button"
@@ -247,22 +244,24 @@ export function GuideInlineEditor({
           <span className="text-[11px] tracking-[0.14em] text-text-muted">正文（Markdown）</span>
           <span className="text-[11px] text-text-muted">{body.length} 字</span>
         </div>
-        {preview ? (
-          <div className="min-h-[320px] max-w-[80ch] rounded-sm border border-rim px-3 py-2 text-sm leading-[1.8] text-text-secondary">
-            {body.trim() ? <Prose text={body} /> : '还没有内容'}
-          </div>
-        ) : (
-          <div className="max-w-[80ch]">
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="min-w-0">
             <MarkdownToolbar value={body} onChange={setBody} textareaRef={bodyRef} disabled={busy} />
             <textarea
               ref={bodyRef}
-              className="min-h-[320px] w-full rounded-sm border border-rim bg-transparent px-3 py-2 font-mono text-[13px] leading-[1.7]"
+              className="min-h-[420px] w-full rounded-sm border border-rim bg-transparent px-3 py-2 font-mono text-[13px] leading-[1.7]"
               value={body}
               onChange={(event) => setBody(event.target.value)}
-              placeholder="# 小标题&#10;&#10;正文用 Markdown 写，保存后按 Prose 的样式渲染。"
+              placeholder="# 小标题&#10;&#10;正文用 Markdown 写，右边同步看排版。"
             />
           </div>
-        )}
+          <div className="min-w-0">
+            <span className="mb-1 block text-[11px] tracking-[0.14em] text-text-muted">实时预览</span>
+            <div className="min-h-[420px] max-h-[640px] overflow-auto rounded-sm border border-rim px-3 py-2 text-sm leading-[1.8] text-text-secondary">
+              {body.trim() ? <Prose text={body} /> : '还没有内容'}
+            </div>
+          </div>
+        </div>
       </div>
 
       <aside className="space-y-5">

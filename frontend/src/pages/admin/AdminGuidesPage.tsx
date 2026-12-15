@@ -24,6 +24,7 @@ import { TimeDisplay } from '../../components/data-display/TimeDisplay'
 import { Seal } from '../../components/common/Seal'
 import { InkStroke } from '../../components/common/InkStroke'
 import { Prose } from '../../components/content/Prose'
+import { MarkdownToolbar } from '../../components/content/MarkdownToolbar'
 import { usePermissions } from '../../hooks/usePermissions'
 import { describeApiError } from '../../api/errorMessages'
 import { ApiError } from '../../types/api'
@@ -54,6 +55,13 @@ const STATUS_LABELS: Record<string, string> = {
 }
 
 const RESTORE_WINDOW_DAYS = 7
+
+/**
+ * 后端 `patchArticle` 对 ARCHIVED / DELETED 直接回 `409/43910`。
+ * 后台列表要能看见这些文章（查历史、看版本），但表单必须只读，
+ * 别让人改完正文点保存才吃一个「state conflict」。
+ */
+const TERMINAL_STATUSES = new Set(['ARCHIVED', 'DELETED'])
 
 
 /**
@@ -125,6 +133,11 @@ export function AdminGuidesPage() {
 
   const [versions, setVersions] = useState<GuideVersionItem[]>([])
   const [showVersions, setShowVersions] = useState(false)
+  const bodyRef = useRef<HTMLTextAreaElement | null>(null)
+  const draftBodyRef = useRef<HTMLTextAreaElement | null>(null)
+
+  /** 终态（已归档 / 已删除）文章后端不接受保存，表单只读。 */
+  const selectedReadOnly = selected ? TERMINAL_STATUSES.has(selected.status) : false
 
   /** 新建面板。`creating` 为真时右侧换成一空表单，不覆盖正在编辑的文章。 */
   const [creating, setCreating] = useState(false)
@@ -225,6 +238,18 @@ export function AdminGuidesPage() {
 
   const save = async () => {
     if (!selected) return
+    if (selectedReadOnly) {
+      setFormError('这篇指南已归档或已删除，后端不接受修改。')
+      return
+    }
+    if (title.trim().length < 2) {
+      setFormError('标题至少 2 个字。')
+      return
+    }
+    if (!body.trim()) {
+      setFormError('正文不能为空，后端会拒绝保存。')
+      return
+    }
     if (!reason.trim()) {
       setFormError('保存需要填写修改原因，这条原因会进审计记录。')
       return
@@ -240,6 +265,10 @@ export function AdminGuidesPage() {
         reason: reason.trim(),
       })
       setSelected(updated)
+      // 以后端返回为准：正文会经过 sanitize，标题/摘要也会被 trim，表单要跟落库的一致
+      setTitle(updated.title ?? '')
+      setSummary(updated.summary ?? '')
+      setBody(updated.body ?? '')
       setNotice(`已保存，当前第 ${updated.currentVersion} 版。所有管理员都收到了一条修改通知。`)
       setReason('')
       await loadList()
@@ -515,14 +544,34 @@ export function AdminGuidesPage() {
                 />
               </label>
 
-              <label className="flex flex-col gap-1">
-                <span className="text-xs text-text-muted">正文（Markdown）</span>
-                <textarea
-                  className="min-h-[16rem] border border-rim bg-transparent px-3 py-2 font-mono text-xs leading-relaxed text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-light/70"
-                  value={draft.body}
-                  onChange={(event) => setDraft({ ...draft, body: event.target.value })}
-                />
-              </label>
+              <div className="flex flex-col gap-1">
+                <div className="flex items-baseline justify-between">
+                  <span className="text-xs text-text-muted">正文（Markdown）</span>
+                  <span className="text-[11px] text-text-muted">{draft.body.length} 字</span>
+                </div>
+                <div className="grid gap-4 xl:grid-cols-2">
+                  <div className="min-w-0">
+                    <MarkdownToolbar
+                      value={draft.body}
+                      onChange={(next) => setDraft({ ...draft, body: next })}
+                      textareaRef={draftBodyRef}
+                    />
+                    <textarea
+                      ref={draftBodyRef}
+                      className="min-h-[16rem] w-full border border-rim bg-transparent px-3 py-2 font-mono text-xs leading-relaxed text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-light/70"
+                      value={draft.body}
+                      onChange={(event) => setDraft({ ...draft, body: event.target.value })}
+                      placeholder="# 小标题&#10;&#10;正文用 Markdown 写，右边同步看排版。"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="mb-1 block text-[11px] tracking-[0.14em] text-text-muted">实时预览</span>
+                    <div className="min-h-[16rem] max-h-[30rem] overflow-auto border border-rim px-3 py-2 text-sm leading-[1.8] text-text-secondary">
+                      {draft.body.trim() ? <Prose text={draft.body} /> : <span className="text-text-muted">正文为空，预览区暂无内容。</span>}
+                    </div>
+                  </div>
+                </div>
+              </div>
 
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-text-muted">原因（必填，会进审计并通知其他管理员）</span>
@@ -593,8 +642,9 @@ export function AdminGuidesPage() {
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-text-muted">标题</span>
                 <input
-                  className="border border-rim bg-transparent px-3 py-2 text-sm text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-light/70"
+                  className="border border-rim bg-transparent px-3 py-2 text-sm text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-light/70 disabled:opacity-60"
                   value={title}
+                  disabled={!canEdit || selectedReadOnly}
                   onChange={(event) => setTitle(event.target.value)}
                 />
               </label>
@@ -602,27 +652,51 @@ export function AdminGuidesPage() {
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-text-muted">摘要</span>
                 <input
-                  className="border border-rim bg-transparent px-3 py-2 text-sm text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-light/70"
+                  className="border border-rim bg-transparent px-3 py-2 text-sm text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-light/70 disabled:opacity-60"
                   value={summary}
+                  disabled={!canEdit || selectedReadOnly}
                   onChange={(event) => setSummary(event.target.value)}
                 />
               </label>
 
-              <label className="flex flex-col gap-1">
-                <span className="text-xs text-text-muted">正文（Markdown）</span>
-                <textarea
-                  className="min-h-[18rem] border border-rim bg-transparent px-3 py-2 font-mono text-xs leading-relaxed text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-light/70"
-                  value={body}
-                  onChange={(event) => setBody(event.target.value)}
-                />
-              </label>
+              <div className="flex flex-col gap-1">
+                <div className="flex items-baseline justify-between">
+                  <span className="text-xs text-text-muted">正文（Markdown）</span>
+                  <span className="text-[11px] text-text-muted">{body.length} 字</span>
+                </div>
+                <div className="grid gap-4 xl:grid-cols-2">
+                  <div className="min-w-0">
+                    <MarkdownToolbar
+                      value={body}
+                      onChange={setBody}
+                      textareaRef={bodyRef}
+                      disabled={!canEdit || selectedReadOnly || saving}
+                    />
+                    <textarea
+                      ref={bodyRef}
+                      className="min-h-[22rem] w-full border border-rim bg-transparent px-3 py-2 font-mono text-xs leading-relaxed text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-light/70 disabled:opacity-60"
+                      value={body}
+                      disabled={!canEdit || selectedReadOnly}
+                      onChange={(event) => setBody(event.target.value)}
+                      placeholder="# 小标题&#10;&#10;正文用 Markdown 写，右边同步看排版效果。"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="mb-1 block text-[11px] tracking-[0.14em] text-text-muted">实时预览</span>
+                    <div className="min-h-[22rem] max-h-[36rem] overflow-auto border border-rim px-3 py-2 text-sm leading-[1.8] text-text-secondary">
+                      {body.trim() ? <Prose text={body} /> : <span className="text-text-muted">正文为空，预览区暂无内容。</span>}
+                    </div>
+                  </div>
+                </div>
+              </div>
 
               <label className="flex flex-col gap-1">
                 <span className="text-xs text-text-muted">修改原因（必填，会进审计并通知其他管理员）</span>
                 <input
-                  className="border border-rim bg-transparent px-3 py-2 text-sm text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-light/70"
+                  className="border border-rim bg-transparent px-3 py-2 text-sm text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-light/70 disabled:opacity-60"
                   placeholder="例如：修正 Java 版本要求"
                   value={reason}
+                  disabled={!canEdit || selectedReadOnly}
                   onChange={(event) => setReason(event.target.value)}
                 />
               </label>
@@ -631,7 +705,15 @@ export function AdminGuidesPage() {
               {notice && <p className="text-sm text-jade">{notice}</p>}
 
               <div className="flex flex-wrap items-center gap-2">
-                {canEdit ? (
+                {!canEdit ? (
+                  <span className="text-xs text-text-muted">
+                    你可以查看指南内容；修改需要管理员权限。
+                  </span>
+                ) : selectedReadOnly ? (
+                  <span className="text-xs text-ochre">
+                    这篇指南已{STATUS_LABELS[selected?.status ?? ''] ?? '归档/删除'}，后端不接受修改；需要改动请新建一篇或联系服主处理。
+                  </span>
+                ) : (
                   <>
                     <button
                       className="border border-ochre bg-ochre/10 px-4 py-2 text-sm text-ochre hover:bg-ochre/20 disabled:opacity-50"
@@ -644,10 +726,6 @@ export function AdminGuidesPage() {
                       保存后生成新版本，7 天内可在「版本记录」里撤回。
                     </span>
                   </>
-                ) : (
-                  <span className="text-xs text-text-muted">
-                    你可以查看指南内容；修改需要管理员权限。
-                  </span>
                 )}
               </div>
 
@@ -700,11 +778,6 @@ export function AdminGuidesPage() {
                   </p>
                 </div>
               )}
-
-              <div className="border-t border-rim pt-3">
-                <span className="mb-2 block text-xs text-text-muted">正文预览</span>
-                <Prose text={body} />
-              </div>
             </div>
           )}
         </div>

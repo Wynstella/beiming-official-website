@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { SideDrawer } from '../common/SideDrawer'
 import { MarkdownToolbar } from '../content/MarkdownToolbar'
+import { Prose } from '../content/Prose'
 import { GUIDE_TYPE_OPTIONS } from './guideTypes'
 import { createMyGuide, patchMyGuide, submitMyGuide } from '../../api/modules/guideAdmin'
 import { getGuideCategories } from '../../api/modules/public'
@@ -106,7 +107,7 @@ export function GuideSubmitDrawer({ onClose, onDone, article }: Props) {
         : await createMyGuide({
             slug: `user-guide-${Date.now()}`,
             title: title.trim(),
-            summary: summary.trim() || undefined,
+            summary: summary.trim(),
             body,
             type,
             categoryId,
@@ -199,14 +200,24 @@ export function GuideSubmitDrawer({ onClose, onDone, article }: Props) {
             <span className="text-[11px] tracking-[0.14em] text-text-muted">正文</span>
             <span className="text-[11px] text-text-muted">{body.length} 字</span>
           </div>
-          <MarkdownToolbar value={body} onChange={setBody} textareaRef={bodyRef} disabled={busy} />
-          <textarea
-            ref={bodyRef}
-            className="min-h-[300px] w-full rounded-sm border border-rim bg-transparent px-3 py-2 font-mono text-[13px] leading-[1.7]"
-            value={body}
-            onChange={(event) => setBody(event.target.value)}
-            placeholder={'用上面的按钮插标题和列表，或者直接写 Markdown。\n\n## 先做什么\n\n1. 第一步\n2. 第二步'}
-          />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="min-w-0">
+              <MarkdownToolbar value={body} onChange={setBody} textareaRef={bodyRef} disabled={busy} />
+              <textarea
+                ref={bodyRef}
+                className="min-h-[300px] w-full rounded-sm border border-rim bg-transparent px-3 py-2 font-mono text-[13px] leading-[1.7]"
+                value={body}
+                onChange={(event) => setBody(event.target.value)}
+                placeholder={'用上面的按钮插标题和列表，或者直接写 Markdown。\n\n## 先做什么\n\n1. 第一步\n2. 第二步'}
+              />
+            </div>
+            <div className="min-w-0">
+              <span className="mb-1 block text-[11px] tracking-[0.14em] text-text-muted">实时预览</span>
+              <div className="min-h-[300px] max-h-[520px] overflow-auto rounded-sm border border-rim px-3 py-2 text-[13px] leading-relaxed text-text-secondary">
+                {body.trim() ? <Prose text={body} /> : '还没有内容'}
+              </div>
+            </div>
+          </div>
         </div>
 
         <label className="block">

@@ -107,6 +107,38 @@ describe('MyGuidesDrawer', () => {
     expect((body as HTMLTextAreaElement).tagName).toBe('TEXTAREA')
   })
 
+  it('列表只给 category.categoryId 时，编辑抽屉仍选中原来的章节（不悄悄换成第一个）', async () => {
+    // 后端 /me/articles 走 adminView，不返回顶层 categoryId，只给 category:{categoryId}。
+    // 只读 article.categoryId 会 undefined → GuideSubmitDrawer 回退到分类列表第一项 →
+    // 一保存就把投稿的章节改掉了。
+    listMyGuides.mockResolvedValue({
+      items: [
+        {
+          ...article(),
+          categoryId: undefined,
+          category: { categoryId: 'cat-guide-vanilla', name: '2-原版群组服' },
+        },
+      ],
+    })
+    getGuideCategories.mockResolvedValue({
+      items: [
+        { categoryId: 'cat-guide-basics', name: '1-基本信息', archived: false },
+        { categoryId: 'cat-guide-vanilla', name: '2-原版群组服', archived: false },
+      ],
+    })
+    render(<MyGuidesDrawer onClose={() => {}} onNotice={() => {}} />)
+    await screen.findByText('红石入门')
+    fireEvent.click(rowOf('红石入门').getByText('修改'))
+    await screen.findByText('修改投稿')
+    await waitFor(() => {
+      const selects = screen.getAllByRole('combobox')
+      const chapter = selects.find((el) =>
+        Array.from((el as HTMLSelectElement).options).some((o) => o.textContent === '2-原版群组服'),
+      ) as HTMLSelectElement | undefined
+      expect(chapter?.value).toBe('cat-guide-vanilla')
+    })
+  })
+
   it('读列表失败要报错，不能伪装成空列表', async () => {
     listMyGuides.mockRejectedValue({ message: '登录已过期' })
     render(<MyGuidesDrawer onClose={() => {}} onNotice={() => {}} />)
