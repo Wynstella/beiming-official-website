@@ -46,4 +46,25 @@ describe('describeApiError', () => {
       expect(describeApiError(code, 'x').length).toBeGreaterThan(0)
     }
   })
+
+  it('指南与内容的错误码有中文说明，不再把英文 state conflict 甩给用户', () => {
+    // 2026-12-15 花蝉反馈「指南编辑保存会失败」：ARCHIVED/DELETED 文章
+    // 后端回 409/43910，而 errorMessages 里没有这个码，界面显示英文原文。
+    expect(describeApiError(43910, 'state conflict')).toContain('已归档或已删除')
+    expect(describeApiError(43910, 'state conflict')).not.toContain('state conflict')
+    expect(describeApiError(43911, 'slug conflict')).toContain('slug')
+    expect(describeApiError(43914, 'idempotency conflict')).toContain('重复提交')
+    expect(describeApiError(51901, 'audit failed')).toContain('审计')
+    expect(describeApiError(43410, 'content state conflict')).toContain('已归档或已删除')
+    expect(describeApiError(43411, 'slug conflict')).toContain('slug')
+  })
+
+  it('43916 两个模块共用：考试文案与指南撤回超窗按 message 分流', () => {
+    // 考试：retake requires approval
+    expect(describeApiError(43916, 'retake requires approval')).toContain('管理员放行')
+    // 指南：restore window expired
+    const guide = describeApiError(43916, 'restore window expired')
+    expect(guide).toContain('7 天')
+    expect(guide).not.toContain('卷子')
+  })
 })
