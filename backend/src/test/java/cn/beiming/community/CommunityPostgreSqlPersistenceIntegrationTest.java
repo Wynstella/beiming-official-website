@@ -133,6 +133,8 @@ class CommunityPostgreSqlPersistenceIntegrationTest {
             // 置顶与板块最后发帖时间必须真落库，否则重启回读后 pinned 归 false、lastPostAt 又变空。
             assertSingleValue(connection, "SELECT pinned FROM community_posts WHERE post_id = ?", postId, true);
             assertSingleValue(connection, "SELECT COUNT(*) FROM community_posts WHERE post_id = ? AND pinned_at IS NOT NULL", postId, 1L);
+            // 审核通过 + 置顶都刷了 updated_at，但作者没编辑过已提交的帖子 → edited_at 必须仍为空。
+            assertSingleValue(connection, "SELECT COUNT(*) FROM community_posts WHERE post_id = ? AND edited_at IS NOT NULL", postId, 0L);
             assertSingleValue(connection, "SELECT COUNT(*) FROM community_boards WHERE board_id = ? AND last_post_at IS NOT NULL", boardId, 1L);
             assertSingleValue(connection, "SELECT COUNT(*) FROM app_audit_logs WHERE target_type = 'COMMUNITY_POST' AND target_id = ? AND action = 'COMMUNITY_POST_APPROVED'", postId, 1L);
             assertSingleValue(connection, "SELECT COUNT(*) FROM app_idempotency_records WHERE actor_user_id = 'member-user-1' AND scope = 'community.post.create'", 1L);
@@ -196,6 +198,23 @@ class CommunityPostgreSqlPersistenceIntegrationTest {
             assertSingleValue(connection, "SELECT COUNT(*) FROM app_audit_logs WHERE target_id = ? AND action = 'COMMUNITY_NOTIFICATION_FAILED'", postId, 1L);
         }
         System.out.println("SQL evidence: PostgreSQL community HTTP boundaries covered auth, permission, validation, missing resource, state/dependency failure, and notification degradation.");
+    }
+
+    @Test
+    void editingPublishedPostWritesEditedAtAndSurvivesReload() throws Exception {
+        String boardId = exchange(HttpMethod.POST, "/api/v1/community/admin/boards", bearerHeaders("admin-token", requestId("edit-board")), boardBody("board-edit-" + randomKey())).at("/data/boardId").asText();
+        JsonNode post = exchange(HttpMethod.POST, "/api/v1/community/me/posts", bearerHeaders("member-user-1-token", requestId("edit-post")), postBody(boardId, "edit-post-" + randomKey()));
+        String postId = post.at("/data/postId").asText();
+        assertThat(post.at("/data/edited").asBoolean()).isFalse();
+        exchange(HttpMethod.POST, "/api/v1/community/me/posts/" + postId + "/submit", bearerHeaders("member-user-1-token", requestId("edit-submit")), Map.of("idempotencyKey", "edit-submit-" + randomKey()));
+        JsonNode edited = exchange(HttpMethod.PATCH, "/api/v1/community/me/posts/" + postId, bearerHeaders("member-user-1-token", requestId("edit-patch")), Map.of("body", "改过之后的正文，还是正常的技术讨论。", "idempotencyKey", "edit-patch-" + randomKey()));
+        assertThat(edited.at("/data/edited").asBoolean()).isTrue();
+        assertThat(edited.at("/data/editedAt").asText()).isNotBlank();
+        try (Connection connection = openConnection()) {
+            assertSingleValue(connection, "SELECT COUNT(*) FROM community_posts WHERE post_id = ? AND edited_at IS NOT NULL", postId, 1L);
+        }
+        JsonNode publicView = exchange(HttpMethod.GET, "/api/v1/community/posts/" + postId, jsonHeaders(), null);
+        assertThat(publicView.at("/data/edited").asBoolean()).isTrue();
     }
 
     private String createApprovedPost(String purpose) throws Exception {

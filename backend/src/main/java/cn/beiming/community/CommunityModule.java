@@ -1389,10 +1389,12 @@ class CommunityStore {
         post.body = nextBody;
         post.tags = nextTags;
         post.updatedAt = nowIso();
+        // 「改过」用显式 edited_at 记，不再拿 updatedAt != submittedAt 推导：
+        // ① Windows 时钟刻度粗，submit 后紧接着改会撞出同一个时间戳，改过的帖被标成没改过；
+        // ② 审核/置顶/下架/归档也会刷 updatedAt，没改过的帖被误标成「已编辑」。
+        // 只有作者编辑已提交（APPROVED / PENDING_REVIEW）的帖子才写它；草稿、待修改随手改不算。
+        if (submitted) post.editedAt = nowIso();
         audit(actor, "COMMUNITY_POST", post.postId, "COMMUNITY_POST_UPDATED", "LOW", null, post.status, "update post");
-        // 不新增 edited_at 列：postView 里用 updatedAt != submittedAt 推导「改过」，
-        // 重启回读后依然成立，也不必动表结构和迁移。任何一次 edit 都会更新 updatedAt，
-        // 与 submittedAt 拉开差距。
         Map<String, Object> value = postView(post, true);
         persist(request, actor, "community.post.update", "COMMUNITY_POST_UPDATED", "COMMUNITY_POST", post.postId, "LOW", null, post.status, "update post", withSnapshotType("POST", value), body, value, 200);
         return value;
@@ -2851,7 +2853,8 @@ class CommunityStore {
         );
         // 前端要判断「这条帖子还能不能点编辑」以及「要不要显示已编辑」。
         // 都从既有字段推导，不加数据库列。
-        view.put("edited", post.submittedAt != null && post.updatedAt != null && !post.submittedAt.equals(post.updatedAt));
+        view.put("edited", post.editedAt != null);
+        view.put("editedAt", post.editedAt);
         view.put("editDeadline", editDeadline(post));
         if (admin) {
             view.put("reviewerUserId", post.reviewerUserId);
@@ -3686,6 +3689,7 @@ class CommunityStore {
         post.notificationFailure = jsonMap(row.get("notificationFailure"), null);
         post.createdAt = iso(row.get("createdAt"));
         post.updatedAt = iso(row.get("updatedAt"));
+        post.editedAt = iso(row.get("editedAt"));
         post.offlineAt = iso(row.get("offlineAt"));
         post.archivedAt = iso(row.get("archivedAt"));
         post.deletedAt = iso(row.get("deletedAt"));
@@ -4169,6 +4173,8 @@ class PostRecord {
     Map<String, Object> notificationFailure;
     String createdAt;
     String updatedAt;
+    /** 作者编辑过已提交帖子（APPROVED / PENDING_REVIEW）的时刻；别的动作不写。 */
+    String editedAt;
     String offlineAt;
     String archivedAt;
     String deletedAt;

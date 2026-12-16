@@ -538,6 +538,48 @@ class CommunityEngagementCoreBehaviorContractTest {
                 .at("/data/body").asText()).contains("加我微信");
     }
 
+    /**
+     * 「已编辑」不能靠 updatedAt != submittedAt 推：审核、置顶、下架都会刷 updatedAt，
+     * 没编辑过的帖子会被误标成「已编辑」；而 Windows 时钟刻度粗，提交后立刻改一次
+     * 又可能撞成同一个时间戳，改过的帖反而显示没改。改成显式 edited_at 后：
+     * 只有作者编辑已提交（APPROVED / PENDING_REVIEW）的帖子才为 true，
+     * 管理员审核/置顶不改它，草稿随手改也不算。
+     */
+    @Test
+    @DisplayName("edited 只看作者是否编辑过已提交帖子：审核/置顶不误标，草稿改不算，已发布改才算")
+    void editedFlagOnlyReflectsAuthorEditsOnSubmittedPosts() throws Exception {
+        String boardId = createBoard("post-edited-flag").at("/data/boardId").asText();
+
+        // 1. 草稿随手改：还没提交过，不算「已编辑」
+        String draftId = createPost(boardId, "edited-flag-draft").at("/data/postId").asText();
+        JsonNode draftEdited = performJson(patch("/api/v1/community/me/posts/" + draftId)
+                        .header("Authorization", bearer("member-user-1-token")),
+                Map.of("body", "草稿阶段先改一版正文，还没投出去。", "idempotencyKey", "edited-flag-draft-1"), 200);
+        assertThat(draftEdited.at("/data/edited").asBoolean()).isFalse();
+
+        // 2. 提交后直接 APPROVED（正常内容），此时还没编辑过 → edited=false
+        String postId = createPost(boardId, "edited-flag-post").at("/data/postId").asText();
+        JsonNode submitted = performJson(post("/api/v1/community/me/posts/" + postId + "/submit")
+                .header("Authorization", bearer("member-user-1-token")),
+                Map.of("idempotencyKey", "edited-flag-submit"), 200);
+        assertThat(submitted.at("/data/edited").asBoolean()).isFalse();
+
+        // 3. 管理员置顶会刷 updatedAt，但作者没动过这篇 → edited 必须还是 false
+        performJson(post("/api/v1/community/admin/posts/" + postId + "/pin")
+                        .header("Authorization", bearer("admin-token")),
+                Map.of("reason", "验证置顶不影响已编辑标记", "idempotencyKey", "edited-flag-pin"), 200);
+        JsonNode afterPin = performJson(get("/api/v1/community/posts/" + postId), 200);
+        assertThat(afterPin.at("/data/pinned").asBoolean()).isTrue();
+        assertThat(afterPin.at("/data/edited").asBoolean()).isFalse();
+
+        // 4. 作者改一次已发布帖：edited=true，且 editedAt 非空
+        JsonNode edited = performJson(patch("/api/v1/community/me/posts/" + postId)
+                        .header("Authorization", bearer("member-user-1-token")),
+                Map.of("body", "发布之后又改了一次正文，还是正常内容。", "idempotencyKey", "edited-flag-patch"), 200);
+        assertThat(edited.at("/data/edited").asBoolean()).isTrue();
+        assertThat(edited.at("/data/editedAt").asText()).isNotBlank();
+    }
+
     private Map<String, Object> reviewBody(String idempotencyKey) {
         return Map.of("reviewComment", "审核通过", "internalNote", "private note", "reason", "符合社区规则", "idempotencyKey", idempotencyKey);
     }

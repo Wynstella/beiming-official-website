@@ -143,8 +143,8 @@ public class CommunityPostgresPersistence implements CommunityPersistence {
     private void upsertPost(Map<String, Object> post) {
         Map<?, ?> author = map(post.get("author"));
         jdbc.update("""
-                INSERT INTO community_posts(id, post_id, board_id, type, title, summary, body, tags, status, author_user_id, author_snapshot, linked_content_snapshot, linked_resource_snapshot, poll_id, like_count, favorite_count, view_count, accepted_comment_id, last_comment_at, submitted_at, reviewed_at, reviewer_user_id, review_comment, notification_status, notification_failure, created_at, updated_at, offline_at, archived_at, deleted_at, pinned, pinned_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO community_posts(id, post_id, board_id, type, title, summary, body, tags, status, author_user_id, author_snapshot, linked_content_snapshot, linked_resource_snapshot, poll_id, like_count, favorite_count, view_count, accepted_comment_id, last_comment_at, submitted_at, reviewed_at, reviewer_user_id, review_comment, notification_status, notification_failure, created_at, updated_at, edited_at, offline_at, archived_at, deleted_at, pinned, pinned_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, CAST(? AS jsonb), CAST(? AS jsonb), CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (post_id) DO UPDATE SET
                     board_id = EXCLUDED.board_id,
                     type = EXCLUDED.type,
@@ -169,6 +169,7 @@ public class CommunityPostgresPersistence implements CommunityPersistence {
                     notification_status = EXCLUDED.notification_status,
                     notification_failure = EXCLUDED.notification_failure,
                     updated_at = EXCLUDED.updated_at,
+                    edited_at = EXCLUDED.edited_at,
                     offline_at = EXCLUDED.offline_at,
                     archived_at = EXCLUDED.archived_at,
                     deleted_at = EXCLUDED.deleted_at,
@@ -181,7 +182,7 @@ public class CommunityPostgresPersistence implements CommunityPersistence {
                 intValue(post.get("favoriteCount"), 0), intValue(post.get("viewCount"), 0), text(post, "acceptedCommentId"),
                 ts(text(post, "lastCommentAt")), ts(text(post, "submittedAt")), ts(text(post, "reviewedAt")),
                 text(post, "reviewerUserId"), text(post, "reviewComment"), text(post, "notificationStatus"),
-                json(post.get("notificationFailure")), ts(text(post, "createdAt")), ts(text(post, "updatedAt")),
+                json(post.get("notificationFailure")), ts(text(post, "createdAt")), ts(text(post, "updatedAt")), ts(text(post, "editedAt")),
                 ts(text(post, "offlineAt")), ts(text(post, "archivedAt")), ts(text(post, "deletedAt")),
                 Boolean.TRUE.equals(post.get("pinned")), ts(text(post, "pinnedAt")));
     }
@@ -472,7 +473,7 @@ public class CommunityPostgresPersistence implements CommunityPersistence {
                        reviewed_at AS "reviewedAt", reviewer_user_id AS "reviewerUserId",
                        review_comment AS "reviewComment", notification_status AS "notificationStatus",
                        notification_failure::text AS "notificationFailure",
-                       created_at AS "createdAt", updated_at AS "updatedAt",
+                       created_at AS "createdAt", updated_at AS "updatedAt", edited_at AS "editedAt",
                        offline_at AS "offlineAt", archived_at AS "archivedAt", deleted_at AS "deletedAt",
                        pinned, pinned_at AS "pinnedAt"
                 FROM community_posts

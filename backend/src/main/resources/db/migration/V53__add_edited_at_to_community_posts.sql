@@ -1,0 +1,11 @@
+-- 社区帖子「已编辑」改为显式列（2026-12-17）
+--
+-- 背景：postView 原来用 updatedAt != submittedAt 推导 edited。两处都会错：
+--   1. Windows 上 Instant.now() 时钟刻度很粗（实测 20000 次连续取值 19995 次相同），
+--      提交后紧接着改一次可能拿到同一个时间戳，编辑过的帖子被标成「没改过」；
+--   2. 审核、置顶、下架、归档都会刷 updatedAt，没编辑过的帖子被标成「已编辑」。
+-- edited_at 只在作者编辑已提交（APPROVED / PENDING_REVIEW）帖子时写入，其余动作一律不动它。
+--
+-- 不做历史回填：旧的 updated_at > submitted_at 分不清是作者编辑还是审核/置顶/下架刷的，
+-- 宁可历史帖 edited 一律显示 false，也不要把管理员动作误显示成作者改过。
+ALTER TABLE community_posts ADD COLUMN edited_at timestamptz;
