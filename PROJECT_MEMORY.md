@@ -4034,3 +4034,22 @@ if (!applicationId.startsWith("app-")) throw new ExamException(409, 43910, "onbo
 - `CommunityModule.author()` 里 `memberId = "member-" + user.userId()`、`minecraftIdSnapshot = userId + "_mc"`；
   `createPenalty` 里 `targetMemberId = "member-" + targetUserId` —— 都是真实路径上的合成 id，
   应在 community 自己的模块闭环里改成读真实档案/绑定。
+
+**容器验收（2026-12-16 22:5x，三项全做）**
+
+- 后端：`mvn -DskipTests package` → `docker compose build backend`（BUILD_OK）→ `up -d backend`；
+  宿主 jar 与 `docker exec beiming-backend md5sum /app/unified-backend-service.jar` **一致**（`64028b3c…`）；
+  启动日志 `Migrating schema "public" to version "52 - create follows table"`。
+- follows 真实链路（18135 容器端口）：未建档账号关注 `400/40001 member profile required`、自关注 `400/40001 cannot follow yourself`、
+  匿名 `GET /me/following` 401、匿名 `GET /members/{id}` 200；给 `user` 建档后关注花蝉 → `follows` 1 行、
+  `app_audit_logs` FOLLOW_ADDED/FOLLOW_REMOVED、`app_idempotency_records` 两条（`follows.follow`/`follows.unfollow`）、
+  `app_request_logs` 3 条；取关后重新关注、`docker restart beiming-backend` 后 `GET /me/following` 仍能列出（hydrate 读回好使）。
+- **幂等键只在请求体里**（`{idempotencyKey}`），发 `Idempotency-Key` 请求头无效——全项目没有一处用这个头，与社区/考勤一致；
+  第一次用头调 200 但没写幂等表，别记成 bug。
+- 验收数据已清：取关后 `follows` 0 行；`user` 的验收档案 `PATCH /admin/members/{id}/status` → `ARCHIVED`
+  （确认不是 REMOVED：公开名录恢复成全站只有花蝉一条）。
+- 前端：`bash scripts/deploy-frontend.sh` 全跑通（589 测试 + build + `--no-cache` 重建 + 换容器 + 自动比对），
+  容器与宿主同为 `index-EWuePUyB.js`；bundle 里 `exam/take` 命中 1 处（`api/v1/follows` 0 处 —— API 层已建但还没有页面接它）。
+- 顺带踩到：容器里 `POST /profile/admin/members/activate` 传中文 `reason` 回 `500/51200 profile internal error`，
+  换纯 ASCII reason 即 201。是 curl 在 Git Bash 里的中文编码问题，不是代码 bug——但也说明该接口 reason 含多字节时
+  报错不友好（500 而非 400），值得以后看一眼。
