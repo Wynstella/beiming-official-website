@@ -611,6 +611,7 @@ class CommunityEngagementCoreBehaviorContractTest {
     private Map<String, Object> penaltyBody(String userId, String idempotencyKey) {
         return Map.of(
                 "targetUserId", userId,
+                "targetMemberId", "mem-" + userId,
                 "type", "POST_RESTRICTED",
                 "publicReason", "临时限制发帖",
                 "reason", "社区治理处罚",

@@ -4135,3 +4135,34 @@ if (!applicationId.startsWith("app-")) throw new ExamException(409, 43910, "onbo
 - 容器库 V53 已应用（`flyway_schema_history` version 53 success=t，`community_posts.edited_at` 列存在）；后端 jar md5 宿主=容器
   （`99c039cc5dbf9498d55ca3d3850553f6`）；前端容器产物 `index-CVpgF-0q.js` 与宿主一致。
 - 前端全量：106 files / **592 tests** 全绿（含 `ChangelogDetailPage` HELPER 过滤新用例）。
+
+## 2026-12-17 05:xx：community 收掉最后两处合成假 id（作者快照真实档案/绑定 + 处罚 targetMemberId 必填）
+
+**契约（先改 docs 再写码）**
+
+- `docs/api-reference.md` 社区章节新增两段口径（2026-12-17 定）：
+  - **作者快照字段真相**：`author` 固定含 `userId`、`memberId`、`displayNameSnapshot`、`avatarUrlSnapshot`、`memberGroupSnapshot`、`memberStatusSnapshot`、`minecraftIdSnapshot`、`profileSnapshotStale`。`memberId` 取 profile 真实 `mem_*`，未建档 `null`，**不得拼 `member-<userId>`**；`memberStatusSnapshot` 取真实档案状态（`ACTIVE`/`ARCHIVED`/…），未建档 `PENDING_PROFILE`；`minecraftIdSnapshot` 取真实 MC 绑定，未绑定或切片未装配 `null`，**`<userId>_mc` 作废**。
+  - **处罚 `targetMemberId`**：必须请求里给；profile 已装配且目标已建档时与真实 `memberId` 不一致 → `400/40001`；**不得用 `targetUserId` 拼接替代**；未建档/切片按请求值原样记录。
+
+**实现（`CommunityModule.java`）**
+
+- `CommunityStore` 新增两个 `ObjectProvider` 注入：`MemberStatusLookup`（取 `memberId` + 档案 `status`）与 `AuthUserSnapshotLookup`（取 `minecraftId`）；`wireIdentityLookups(...)`。都可为 null（社区切片测试不装 profile/auth，保持旧口径）。
+- `author()`：`memberId` / `memberStatusSnapshot` / `minecraftIdSnapshot` 全部按 lookup 真实值填；lookup 存在而查不到档案 → `memberId=null`、`memberStatusSnapshot=PENDING_PROFILE`；切片无 lookup → memberId null、status 沿用 user.status（桩 token 仍可用 `PENDING_PROFILE`）。
+- `createPenalty`：`targetMemberId` 改必填（`validateRequiredString(body,"targetMemberId",1,80)`，缺 → `400/40001 "invalid targetMemberId"`）；`memberStatusLookup` 可用且目标已建档且不一致 → `400/40001 "targetMemberId mismatch"`。
+- `TestCommunityAuthProvider` 改接 `ObjectProvider<AuthUserSnapshotLookup>`：真实会话的 `CommunityUser.status` 改取 **auth 账号状态**（注册未建档 = `PENDING_PROFILE`），不再写死 `ACTIVE` —— 此前 `ensureCanWritePost` 的 `PENDING_PROFILE→409/49022` 在真实用户身上永不生效。查不到快照/切片时退回 `ACTIVE`。
+- 注：`POST /profile/admin/members/activate` 只建档案、不提升 auth 状态（提升走白名单审批 / `ProfileActivationResolver` 链路），所以测试里建档后再 `PATCH /auth/admin/users/{id}` 置 `ACTIVE`。
+
+**测试**
+
+- 新增 `cn.beiming.auth.CommunityRealSessionIdentityTest`（`@SpringBootTest(UnifiedBackendServiceApplication)` + `MockMvc`，真实注册 `ses_*` 会话）：未建档发帖 `409/49022` → 绑 MC → owner 建档 → 激活 → 发帖作者快照 `memberId==mem_*`、`memberStatusSnapshot==ACTIVE`、`minecraftIdSnapshot==MC_ID`、响应不含 `<userId>_mc`；处罚缺/假 `targetMemberId` 各 `400/40001`、真实值 `201` 原样记录。
+  - 红灯记录：首跑红在「未建档发帖」期望 409 实得 201（真实会话 status 写死 ACTIVE）；实现改后红在「建档后发帖」期望 201 实得 409（建档不提升 auth 状态，改测试补 3b 激活步）；一跑一红一绿，最终绿。
+- 既有 4 个处罚 fixture 补 `targetMemberId`（`CommunityEngagementCoreBehaviorContractTest`、`…ContractHardeningGapTest`、`…ExhaustiveContractTest`、`CommunityPostgreSqlPersistenceIntegrationTest`）。
+- community 包 **55 tests 全绿**；后端全量 **959 tests, 0 failures, BUILD SUCCESS**。
+
+**真容器验收（18135，`docker compose build backend` 重建）**
+
+- jar md5 宿主=容器 `526ed9c79998e7790caa4e6b009967b3`，容器 healthy；无新迁移。
+- `scratch/verify-community-identity.py` **14/14 PASS**：
+  - user（真实档案 `ARCHIVED` + MC `UsedName`）发帖 201，`author.memberId == mem_6b2ef1e8-…`、`memberStatusSnapshot == ARCHIVED`、`minecraftIdSnapshot == UsedName`，响应不含 `<userId>_mc`；
+  - admin 临时置 `PENDING_PROFILE`（finally 恢复 ACTIVE）后发帖 `409/49022 pending profile cannot post`；
+  - 处罚缺 `targetMemberId` → `400/40001 invalid targetMemberId`；`member-<userId>` → `400/40001 targetMemberId mismatch`；真实 `mem_*` → `201` 原样记录；撤销 `200 REVOKED`、帖子删除 `200 DELETED`（残留即时清理）。

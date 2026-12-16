@@ -61,6 +61,8 @@ class CommunityModule {
                                   CommunityMediaStorage mediaStorage,
                                   org.springframework.beans.factory.ObjectProvider<cn.beiming.notification.NotificationDelivery> notificationDelivery,
                                   org.springframework.beans.factory.ObjectProvider<cn.beiming.auth.AuthRecipientDirectory> recipientDirectory,
+                                  org.springframework.beans.factory.ObjectProvider<cn.beiming.core.MemberStatusLookup> memberStatusLookup,
+                                  org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthUserSnapshotLookup> userSnapshotLookup,
                                   @Value("${beiming.community.post-interval-seconds:10}") long postIntervalSeconds,
                                   @Value("${beiming.community.post-edit-window-hours:24}") long postEditWindowHours) {
         CommunityStore store = new CommunityStore(testControls, persistence);
@@ -73,15 +75,22 @@ class CommunityModule {
         // 举报链路通知（进队列提醒管理员 / 结案回执与警告）。用 ObjectProvider：
         // 只跑社区包的切片测试时不装配通知模块，这里拿到 null，业务照旧。
         store.wireNotifications(notificationDelivery.getIfAvailable(), recipientDirectory.getIfAvailable());
+        // 作者快照取真实档案 / Minecraft 绑定（2026-12-17）：用 ObjectProvider，
+        // 只跑社区切片测试时不装配 profile/auth，拿到 null 就退回旧口径。
+        store.wireIdentityLookups(memberStatusLookup.getIfAvailable(), userSnapshotLookup.getIfAvailable());
         return store;
     }
 
     @Bean
     TestCommunityAuthProvider communityAuthProvider(
-            org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver) {
+            org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver,
+            org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthUserSnapshotLookup> userSnapshotLookup) {
         // 2026-12-03：同 content —— 只认硬编码 token 时真实会话恒 41001，
         // 举报处理台一打开就登出。测试桩仍然优先。
-        return new TestCommunityAuthProvider(sessionResolver);
+        // 2026-12-17：真实会话的 status 取自 auth 账号快照，不再写死 ACTIVE ——
+        // 否则注册后还没建档的账号（auth 状态 PENDING_PROFILE）能发帖，
+        // 待激活档案限制在真实用户身上永远不生效。
+        return new TestCommunityAuthProvider(sessionResolver, userSnapshotLookup);
     }
 
     @Bean
@@ -888,6 +897,10 @@ class CommunityStore {
     private int idSeq = 1000;
     /** 附件存储。**可为 null**：只跑社区切片测试时不装配，上传接口会明确报错而不是 NPE。 */
     private CommunityMediaStorage mediaStorage;
+    /** 账号 → 真实成员编号与档案状态。**可为 null**：社区切片测试未装配 profile。 */
+    private cn.beiming.core.MemberStatusLookup memberStatusLookup;
+    /** 账号 → 真实 Minecraft 绑定。**可为 null**：社区切片测试未装配 auth。 */
+    private cn.beiming.core.AuthUserSnapshotLookup userSnapshotLookup;
 
     CommunityStore(CommunityTestControls testControls, CommunityPersistence persistence) {
         this.testControls = testControls;
@@ -908,6 +921,12 @@ class CommunityStore {
     void wireNotifications(NotificationDelivery delivery, AuthRecipientDirectory directory) {
         this.notificationDelivery = delivery;
         this.recipientDirectory = directory;
+    }
+
+    void wireIdentityLookups(cn.beiming.core.MemberStatusLookup memberStatusLookup,
+                             cn.beiming.core.AuthUserSnapshotLookup userSnapshotLookup) {
+        this.memberStatusLookup = memberStatusLookup;
+        this.userSnapshotLookup = userSnapshotLookup;
     }
 
     private void seedBoard() {
@@ -2428,7 +2447,16 @@ class CommunityStore {
         PenaltyRecord penalty = new PenaltyRecord();
         penalty.penaltyId = "penalty-" + (++idSeq);
         penalty.targetUserId = validateRequiredString(body, "targetUserId", 1, 80);
-        penalty.targetMemberId = "member-" + penalty.targetUserId;
+        // 2026-12-17：targetMemberId 必须是请求里明确给的，不再由服务端按 targetUserId 拼接。
+        // profile 已装配且目标已建档时还要与真实成员编号一致，不一致按字段校验失败处理。
+        penalty.targetMemberId = validateRequiredString(body, "targetMemberId", 1, 80);
+        if (memberStatusLookup != null) {
+            java.util.Optional<cn.beiming.core.MemberStatusLookup.MemberStatus> found =
+                    memberStatusLookup.statusOf(penalty.targetUserId);
+            if (found.isPresent() && !found.get().memberId().equals(penalty.targetMemberId)) {
+                throw new CommunityException(400, 40001, "targetMemberId mismatch");
+            }
+        }
         penalty.type = enumBody(body, "type", PENALTY_TYPES, "WARNING");
         penalty.status = "ACTIVE";
         penalty.publicReason = string(body.get("publicReason"));
@@ -3056,15 +3084,39 @@ class CommunityStore {
         if (real != null && !real.isBlank()) return real;
         return name;
     }
+    /**
+     * 作者快照（2026-12-17 收口）。此前 memberId 拼 `"member-" + userId`、
+     * minecraftIdSnapshot 拼 `userId + "_mc"`，都是按账号编出来的假值。
+     * 现在取 profile 的真实成员编号 / 档案状态与 auth 的真实 Minecraft 绑定；
+     * 查不到（未建档 / 未绑定 / 切片上下文未装配）就如实给 null，不再编造。
+     */
     private Map<String, Object> author(CommunityUser user, boolean stale) {
+        String memberId = null;
+        String memberStatus = "PENDING_PROFILE".equals(user.status()) ? "PENDING_PROFILE" : "ACTIVE";
+        if (memberStatusLookup != null) {
+            java.util.Optional<cn.beiming.core.MemberStatusLookup.MemberStatus> found =
+                    memberStatusLookup.statusOf(user.userId());
+            if (found.isPresent()) {
+                memberId = found.get().memberId();
+                memberStatus = found.get().status();
+            } else {
+                memberStatus = "PENDING_PROFILE";
+            }
+        }
+        String minecraftId = null;
+        if (userSnapshotLookup != null) {
+            minecraftId = userSnapshotLookup.findByUserId(user.userId())
+                    .map(cn.beiming.core.AuthUserSnapshotLookup.Snapshot::minecraftId)
+                    .orElse(null);
+        }
         return linkedMap(
                 "userId", user.userId(),
-                "memberId", "member-" + user.userId(),
+                "memberId", memberId,
                 "displayNameSnapshot", resolvedDisplayName(user),
                 "avatarUrlSnapshot", null,
                 "memberGroupSnapshot", user.roles().contains("HELPER") ? "staff" : "default",
-                "memberStatusSnapshot", "PENDING_PROFILE".equals(user.status()) ? "PENDING_PROFILE" : "ACTIVE",
-                "minecraftIdSnapshot", user.userId() + "_mc",
+                "memberStatusSnapshot", memberStatus,
+                "minecraftIdSnapshot", minecraftId,
                 "profileSnapshotStale", stale
         );
     }
@@ -4015,13 +4067,20 @@ class CommunityStore {
 
 class TestCommunityAuthProvider {
     private final org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver;
+    private final org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthUserSnapshotLookup> userSnapshotLookup;
 
     TestCommunityAuthProvider() {
-        this(null);
+        this(null, null);
     }
 
     TestCommunityAuthProvider(org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver) {
+        this(sessionResolver, null);
+    }
+
+    TestCommunityAuthProvider(org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver,
+                              org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthUserSnapshotLookup> userSnapshotLookup) {
         this.sessionResolver = sessionResolver;
+        this.userSnapshotLookup = userSnapshotLookup;
     }
 
     CommunityUser requireUser(String authorization) {
@@ -4076,7 +4135,19 @@ class TestCommunityAuthProvider {
         // 拿 userId 顶替就会显示成 usr_ 长串（2026-12-09 花蝉反馈的「作者显示成测试账号」）。
         String displayName = resolved.displayName() == null || resolved.displayName().isBlank()
                 ? resolved.userId() : resolved.displayName();
-        return new CommunityUser(resolved.userId(), displayName, roles, "ACTIVE", "REAL_SESSION");
+        // 2026-12-17：真实会话的账号状态取自 auth 快照，不再写死 ACTIVE ——
+        // 注册后还没建档的账号 auth 状态是 PENDING_PROFILE，必须被 49022 拦住；
+        // 建档流程激活账号后它变 ACTIVE 才放行。查不到快照（切片/无 auth 上下文）才退回 ACTIVE。
+        String status = "ACTIVE";
+        if (userSnapshotLookup != null) {
+            cn.beiming.core.AuthUserSnapshotLookup lookup = userSnapshotLookup.getIfAvailable();
+            if (lookup != null) {
+                status = lookup.findByUserId(resolved.userId())
+                        .map(cn.beiming.core.AuthUserSnapshotLookup.Snapshot::status)
+                        .orElse("ACTIVE");
+            }
+        }
+        return new CommunityUser(resolved.userId(), displayName, roles, status, "REAL_SESSION");
     }
 
     private CommunityUser local(String userId, String displayName, Set<String> roles, String status) {

@@ -235,7 +235,7 @@ class CommunityEngagementCoreContractHardeningGapTest {
     }
 
     private Map<String, Object> penaltyBody(String userId, String idempotencyKey) {
-        return Map.of("targetUserId", userId, "type", "POST_RESTRICTED", "publicReason", "临时限制发帖", "reason", "社区治理处罚", "confirmText", "CREATE_COMMUNITY_PENALTY", "idempotencyKey", idempotencyKey);
+        return Map.of("targetUserId", userId, "targetMemberId", "mem-" + userId, "type", "POST_RESTRICTED", "publicReason", "临时限制发帖", "reason", "社区治理处罚", "confirmText", "CREATE_COMMUNITY_PENALTY", "idempotencyKey", idempotencyKey);
     }
 
     private Map<String, Object> with(Map<String, Object> source, String key, Object value) {

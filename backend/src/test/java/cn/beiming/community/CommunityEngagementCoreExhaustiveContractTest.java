@@ -384,7 +384,7 @@ class CommunityEngagementCoreExhaustiveContractTest {
     }
 
     private Map<String, Object> penaltyBody(String userId, String idempotencyKey, String type) {
-        return Map.of("targetUserId", userId, "type", type, "publicReason", "社区处罚", "reason", "治理原因", "confirmText", "CREATE_COMMUNITY_PENALTY", "idempotencyKey", idempotencyKey);
+        return Map.of("targetUserId", userId, "targetMemberId", "mem-" + userId, "type", type, "publicReason", "社区处罚", "reason", "治理原因", "confirmText", "CREATE_COMMUNITY_PENALTY", "idempotencyKey", idempotencyKey);
     }
 
     private Map<String, Object> with(Map<String, Object> source, String key, Object value) {
