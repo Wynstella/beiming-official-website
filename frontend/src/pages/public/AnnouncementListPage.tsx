@@ -46,7 +46,9 @@ export function AnnouncementListPage() {
   const [createError, setCreateError] = useState<string | null>(null)
   const [createNotice, setCreateNotice] = useState<string | null>(null)
   const { hasRole } = usePermissions()
-  const canPublish = hasRole('HELPER')
+  // 「新建公告」走 POST /content/admin/items，后端只收 ADMIN/OWNER；用 HELPER 判会让 HELPERS
+  // 看到入口却一点 403。hasRole('ADMIN') 是 >= ADMIN，即 ADMIN/OWNER。
+  const canPublish = hasRole('ADMIN')
   const { data, loading, error, run } = useRequest<PageResult<AnnouncementItem>>()
   const { data: categoryData, run: runCategories } = useRequest<unknown>()
 
