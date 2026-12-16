@@ -3973,3 +3973,18 @@ if (!applicationId.startsWith("app-")) throw new ExamException(409, 43910, "onbo
 - 未做：容器实测（本机构建已过）
 - 现场数据：花蝉说「删掉就行」→ 容器里 `x_chengzi` 的占位档案 `mem_0cb5fcb0-a7fe-465f-ada1-90256ae771ca` 已从 `profile_members` 删除（引用查过：`whitelist_profile_activations` 1 行 `member_id` 文本、外键只挂 `whitelist_applications`；其余表 0 引用），重启后端后复查为 0。`whitelist_applications`(wl-1025 APPROVED) 与 onboarding/exam 行保留未动。
 - 名录里还有两条老占位档案（非本轮产生）：`mem_30340f51-…`（helper，ACTIVE）、`mem_d5926aad-…`（owner，ARCHIVED）→ 花蝉 19:26 说「测试的档案删了就行」：两条连同 `mem_66a36365-…`（user 种子账号，displayName=user、MC 绑定占位 `UsrA0dcd91b…`）一起从 `profile_members` 删除，重启后端后公开名录只剩 `mem_d339f21f-…`（花蝉 / huachan）。未删行：`activity_registrations` 1 条（areg-4，act-16，CONFIRMED）、`whitelist_profile_activations` 各若干（文本无外键）。
+
+### 2026-12-16 晚 补：容器实测 + 发码 502 复查
+
+- 后端重新打包（`mvn package -DskipTests`，jar 36855341 字节）并 `docker compose build/up backend`，
+  容器内 jar 与宿主同尺寸；前端 `npm run build` 后重建 `beiming-frontend`，容器 bundle `index-B15ckoOu.js` 含
+  「已经是成员了」文案，三容器 healthy。
+- 容器内实测漏洞 A：管理员激活 user 账号（`usr_a0dcd91b-…`）→ 档案取到真实显示名 `user`、真实 MC 绑定
+  `UsedName` / `aaaaaaaa…`（不是 `Usr<uuid>` 占位）；实测漏洞 B：同账号 `onboarding/me/progress` 返回
+  `nextAction.step=MEMBER_EXISTS`、`profileSummary.memberId` 为真实 `mem_*`，`POST /me/start` 与
+  `PATCH /me/direction` → `409/43812`，`POST /exams/me/sessions` → `409/43911`。验证用档案 `mem_49c12138-…`
+  测完即删，重启后端后公开名录仍只有 `mem_d339f21f-…`（花蝉）。
+- 发码 `POST /api/v1/auth/email/code` 复查：直连 18135 与经 18080 都不再 502。语义正常：
+  冷却中 `43122`，QQ 侧对不存在地址回 550 → `43123 mail delivery failed`，
+  合法邮箱 `200`、日志 `MailService: mail sent to=12***@qq.com subject=北冥官网 · 邮箱验证码`。
+  此前记录的 502 未再复现（当时可能是旧进程/旧配置窗口），不再追查；邮箱格式错回 `400/40001 field=email`。
