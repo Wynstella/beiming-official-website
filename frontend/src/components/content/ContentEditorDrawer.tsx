@@ -4,7 +4,8 @@
  * 三块的字段不一样（公告有 slug 和分类，日历有起止时间），所以这里只收
  * 「文本三件套 + 状态流转 + 审计理由」，各板块自己的字段用 extraFields 传进来。
  *
- * 保存和状态流转是两个动作，不合并：先存草稿，再走审核。
+ * 保存和状态流转是两个动作，不合并：后台新建（管理员免审）直接落 APPROVED，
+ * 之后「发布」是单独一步；编辑已有内容时只保存，状态不变。
  */
 import { useRef, useState, type ReactNode } from 'react'
 import { SideDrawer } from '../common/SideDrawer'
@@ -34,7 +35,7 @@ interface Props {
   subtitle?: string
   status: string
   actions: TransitionAction[]
-  /** 保存按钮文案，新建时一般是「创建草稿」 */
+  /** 保存按钮文案，新建时写具体对象（创建公告 / 创建日程） */
   saveLabel?: string
   busy?: boolean
   error?: string | null

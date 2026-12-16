@@ -228,7 +228,7 @@ export function CalendarPage() {
       }
       if (creating) await createAdminEvent(body)
       else if (editingEvent) await updateAdminEvent(editingEvent.eventId, body)
-      setNotice('已保存')
+      setNotice(creating ? '日程已建好并审核通过（管理员免审），点「发布」即可上线' : '已保存')
       setReloadKey((key) => key + 1)
       if (!creating) {
         const refreshed = await getAdminEvent(editingEvent!.eventId)
@@ -669,7 +669,7 @@ export function CalendarPage() {
             status={editingEvent?.status ?? ''}
             actions={creating ? [] : calendarActions(editingEvent?.status ?? '')}
             showTransitions={!creating}
-            saveLabel={creating ? '创建草稿' : '保存'}
+            saveLabel={creating ? '创建日程' : '保存'}
             busy={busy}
             error={drawerError}
             notice={notice}

@@ -58,11 +58,12 @@ interface AnnouncementBrief {
   title: string
 }
 
-/** 公告状态机：和 ContentModule 的 from 列表对齐 */
+/** 公告状态机：和 ContentModule 的 from 列表对齐。编辑入口只给 ADMIN/OWNER，发布权在他们手里，草稿也能一步发布。 */
 function contentActions(status: string): TransitionAction[] {
   const list: TransitionAction[] = []
   if (['DRAFT', 'NEEDS_CHANGES', 'REJECTED'].includes(status)) {
-    list.push({ key: 'submit', label: '提交审核', tone: 'primary' })
+    list.push({ key: 'publish', label: '直接发布', tone: 'primary' })
+    list.push({ key: 'submit', label: '提交审核' })
   }
   if (status === 'PENDING_REVIEW') {
     list.push({ key: 'approve', label: '审核通过', tone: 'primary', needOpinion: true })

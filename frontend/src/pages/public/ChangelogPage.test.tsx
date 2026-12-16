@@ -119,16 +119,16 @@ describe('更新日志页', () => {
     fireEvent.change(screen.getByPlaceholderText('为什么建这个版本，会进审计'), {
       target: { value: '冬季内容上线' },
     })
-    fireEvent.click(screen.getByText('创建草稿'))
+    fireEvent.click(screen.getByText('创建版本'))
 
     await waitFor(() => expect(createAdminRelease).toHaveBeenCalledTimes(1))
     const payload = createAdminRelease.mock.calls[0][0] as Record<string, unknown>
     expect(payload.slug).toBe('v1-9-0')
     expect(payload.title).toBe('冬季更新')
 
-    // 关抽屉 + 说清「还是草稿，没公开」，别让人以为已经上线了
+    // 关抽屉 + 说清「已创建、已通过，发布才公开」，别让人以为已经上线了
     await waitFor(() => expect(screen.queryByLabelText('版本标题')).toBeNull())
-    expect(screen.getByText(/已创建草稿 v1\.9\.0/)).toBeTruthy()
+    expect(screen.getByText(/已创建 v1\.9\.0/)).toBeTruthy()
   })
 
   it('页码超出范围（总数不为 0 但当前页为空）不说「暂无记录」', async () => {

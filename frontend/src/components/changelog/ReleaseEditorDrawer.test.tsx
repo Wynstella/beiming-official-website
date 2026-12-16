@@ -23,7 +23,7 @@ describe('ReleaseEditorDrawer', () => {
     const onSubmit = vi.fn()
     render(<ReleaseEditorDrawer onClose={() => {}} onSubmit={onSubmit} />)
 
-    fireEvent.click(screen.getByText('创建草稿'))
+    fireEvent.click(screen.getByText('创建版本'))
 
     expect(onSubmit).not.toHaveBeenCalled()
     // 用整句断言：label 本身也叫 slug，/slug/ 会命中两个
@@ -37,7 +37,7 @@ describe('ReleaseEditorDrawer', () => {
     fireEvent.change(screen.getByPlaceholderText('v1-8-0'), { target: { value: '秋季更新' } })
     fireEvent.change(screen.getByPlaceholderText('v1.8.0'), { target: { value: 'v1.8.0' } })
     fireEvent.change(screen.getByLabelText('版本标题'), { target: { value: '秋季更新' } })
-    fireEvent.click(screen.getByText('创建草稿'))
+    fireEvent.click(screen.getByText('创建版本'))
 
     expect(onSubmit).not.toHaveBeenCalled()
     expect(screen.getByText(/小写字母/)).toBeTruthy()
@@ -48,7 +48,7 @@ describe('ReleaseEditorDrawer', () => {
     render(<ReleaseEditorDrawer onClose={() => {}} onSubmit={onSubmit} />)
 
     fillBasics()
-    fireEvent.click(screen.getByText('创建草稿'))
+    fireEvent.click(screen.getByText('创建版本'))
 
     expect(onSubmit).not.toHaveBeenCalled()
     expect(screen.getByText(/每组至少要有一条/)).toBeTruthy()
@@ -74,7 +74,7 @@ describe('ReleaseEditorDrawer', () => {
     fireEvent.change(screen.getByPlaceholderText('为什么建这个版本，会进审计'), {
       target: { value: '秋季内容上线' },
     })
-    fireEvent.click(screen.getByText('创建草稿'))
+    fireEvent.click(screen.getByText('创建版本'))
 
     expect(onSubmit).toHaveBeenCalledTimes(1)
     const payload = onSubmit.mock.calls[0][0]
@@ -107,7 +107,7 @@ describe('ReleaseEditorDrawer', () => {
     fireEvent.change(screen.getByPlaceholderText('为什么建这个版本，会进审计'), {
       target: { value: '安全修复' },
     })
-    fireEvent.click(screen.getByText('创建草稿'))
+    fireEvent.click(screen.getByText('创建版本'))
 
     expect(onSubmit).not.toHaveBeenCalled()
     expect(screen.getByText(/安全公告要有一句对外说明/)).toBeTruthy()

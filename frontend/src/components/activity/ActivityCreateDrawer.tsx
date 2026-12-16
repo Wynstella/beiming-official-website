@@ -1,7 +1,7 @@
 /**
  * 新建活动抽屉 —— 列表页右上角「新建活动」打开。
  *
- * 建出来固定是 DRAFT，提交审核/发布在详情页的管理抽屉里做。
+ * 建出来即 APPROVED（管理后台免审直发），发布在详情页的管理抽屉里做。
  * 时间字段用 datetime-local，提交前转成 UTC ISO —— 后端 Instant.parse 只认完整串。
  */
 import { useRef, useState } from 'react'
@@ -113,7 +113,7 @@ export function ActivityCreateDrawer({ onClose, onCreated }: Props) {
   return (
     <SideDrawer
       title="新建活动"
-      description="建好是草稿状态，去详情页提交审核、发布。"
+      description="建好即已通过（管理员免审），去详情页发布即可。"
       onClose={onClose}
       widthClass="max-w-[620px]"
     >
@@ -279,7 +279,7 @@ export function ActivityCreateDrawer({ onClose, onCreated }: Props) {
 
         <div className="flex items-center gap-2 pt-1">
           <button type="button" className="btn-ink px-4 py-1.5 text-[12.5px] disabled:opacity-50" disabled={saving} onClick={() => void submit()}>
-            {saving ? '创建中…' : '创建草稿'}
+            {saving ? '创建中…' : '创建活动'}
           </button>
           <button type="button" className="btn-ink-ghost px-3 py-1.5 text-[12.5px]" onClick={onClose}>
             取消

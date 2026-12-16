@@ -127,10 +127,10 @@ describe('内容管理页', () => {
       expect(screen.getByText('草稿条目')).toBeTruthy()
     })
 
-    // 草稿：可编辑、可提交审核，不能发布或下线
+    // 草稿：可编辑、可提交审核，后台（ADMIN/OWNER）也能一步发布，不能下线
     expect(within(rowOf('草稿条目')).getByRole('button', { name: '编辑' })).toBeTruthy()
     expect(within(rowOf('草稿条目')).getByRole('button', { name: '提交审核' })).toBeTruthy()
-    expect(within(rowOf('草稿条目')).queryByRole('button', { name: '发布' })).toBeNull()
+    expect(within(rowOf('草稿条目')).getByRole('button', { name: '发布' })).toBeTruthy()
     expect(within(rowOf('草稿条目')).queryByRole('button', { name: '下线' })).toBeNull()
 
     // 已通过未发布：只出「发布」

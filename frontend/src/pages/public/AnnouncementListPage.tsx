@@ -104,7 +104,7 @@ export function AnnouncementListPage() {
         reason: payload.reason.trim(),
       })
       setCreateOpen(false)
-      setCreateNotice('公告草稿已建好，去后台提交审核并发布')
+      setCreateNotice('公告已建好并审核通过（管理员免审），到详情页点「发布」即可上线。')
       setReloadKey((current) => current + 1)
     } catch (err) {
       setCreateError(
@@ -223,10 +223,10 @@ export function AnnouncementListPage() {
       {createOpen && (
         <ContentEditorDrawer
           title="新建公告"
-          subtitle="先建草稿，审核通过后再发布。"
-          status="DRAFT"
+          subtitle="管理员发布免审：建好就是已通过状态，再点「发布」才上线。"
+          status="APPROVED"
           actions={[]}
-          saveLabel="创建草稿"
+          saveLabel="创建公告"
           showTransitions={false}
           busy={createBusy}
           error={createError}

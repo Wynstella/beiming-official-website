@@ -246,7 +246,7 @@ export function AdminResourcesPage() {
         资源管理
       </h1>
       <p className="mb-4 text-sm text-text-muted">
-        资源上架要走「提交审核 → 审核通过 → 发布」；下载按钮只在有启用版本时出现，所以新资源记得加第一个版本。
+        管理员建好即已通过（免审），加好启用版本后点「发布」即可上架；下载按钮只在有启用版本时出现，所以新资源记得加第一个版本。HELPER 提交的仍走审核。
       </p>
       <InkStroke className="mb-4" />
 

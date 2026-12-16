@@ -348,7 +348,7 @@ export function AdminGuidesPage() {
       setDraft({ slug: '', title: '', type: 'PLAY_GUIDE', categoryId: '', summary: '', body: '', reason: '' })
       await loadList()
       await openArticle(created)
-      setNotice(`已创建《${created.title}》，现在是草稿，提交审核后才会进入发布流程。`)
+      setNotice(`已创建《${created.title}》，管理员发布免审，点「发布」就会上线。`)
     } catch (err) {
       setFormError(describeError(err))
     } finally {
@@ -592,10 +592,10 @@ export function AdminGuidesPage() {
                   disabled={busy}
                   onClick={() => void createArticle()}
                 >
-                  {busy ? '创建中…' : '创建草稿'}
+                  {busy ? '创建中…' : '创建指南'}
                 </button>
                 <span className="text-xs text-text-muted">
-                  创建后是草稿，要依次走「提交审核 → 审核通过 → 发布」，外站才看得到。
+                  管理员建好即已通过，点「发布」外站就能看到；HELPER 建的仍要走审核。
                 </span>
               </div>
             </div>

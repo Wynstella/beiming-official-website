@@ -1,7 +1,7 @@
 /**
  * 新建资源抽屉 —— 资源列表页「新建资源」打开。
  *
- * 建出来是 DRAFT，上架要走 提交审核 → 通过 → 发布；公开页的下载按钮
+ * 建出来即 APPROVED（管理后台免审直发），上架只需一步发布；公开页的下载按钮
  * 只在有「启用版本」时出现，所以建完记得去详情页加第一个版本。
  */
 import { useState } from 'react'
@@ -85,7 +85,7 @@ export function ResourceCreateDrawer({ onClose, onCreated }: Props) {
   }
 
   return (
-    <SideDrawer title="新建资源" description="建好是草稿，提交审核通过后才会出现在资源库。" onClose={onClose}>
+    <SideDrawer title="新建资源" description="建好即已通过（管理员免审），加好可用版本后可发布上架。" onClose={onClose}>
       <div className="space-y-3">
         <label className="block">
           <span className="text-[11px] text-text-muted">资源名称</span>
@@ -168,7 +168,7 @@ export function ResourceCreateDrawer({ onClose, onCreated }: Props) {
 
         <div className="flex items-center gap-2 pt-1">
           <button type="button" className="btn-ink px-4 py-1.5 text-[12.5px] disabled:opacity-50" disabled={saving} onClick={() => void submit()}>
-            {saving ? '创建中…' : '创建草稿'}
+            {saving ? '创建中…' : '创建资源'}
           </button>
           <button type="button" className="btn-ink-ghost px-3 py-1.5 text-[12.5px]" onClick={onClose}>
             取消

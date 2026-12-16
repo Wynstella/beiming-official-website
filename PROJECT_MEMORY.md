@@ -4053,3 +4053,50 @@ if (!applicationId.startsWith("app-")) throw new ExamException(409, 43910, "onbo
 - 顺带踩到：容器里 `POST /profile/admin/members/activate` 传中文 `reason` 回 `500/51200 profile internal error`，
   换纯 ASCII reason 即 201。是 curl 在 Git Bash 里的中文编码问题，不是代码 bug——但也说明该接口 reason 含多字节时
   报错不友好（500 而非 400），值得以后看一眼。
+
+## 2026-12-17 凌晨：管理后台免审直发七模块全量收口 + 真容器验收揪出两个 500
+
+**做了什么**
+
+- 七模块（content / guide / resource / activity / calendar / changelog / material）管理后台 `ADMIN`/`OWNER` 创建不再绕审核：
+  创建后直接落 `APPROVED`；除 `material`（无独立发布步，创建即写 `publishedAt`）外，「发布」仍是独立的 `publish` 一步，
+  走原状态机、审计和通知。`HELPER` 建的内容仍走 `DRAFT → PENDING_REVIEW → APPROVED`，普通用户投稿不变。
+- `activity` / `calendar` / `changelog` 的 `approve` / `reject` / `request-changes` 封堵 `HELPER` 自审（创建者==当前 HELPER → `403/42001`）。
+- 「已通过·待发布」可归档、可删除：`content`/`guide`/`resource`/`calendar`/`changelog` 的 `archive`/`delete` 允许集合补 `APPROVED`，
+  否则管理员免审建出来的条目「建了就删不掉」。`content.publish` 白名单另放开 `DRAFT`/`REJECTED`/`NEEDS_CHANGES`。
+- `guide` 用显式 `skipReview` 参数区分后台创建（`POST /admin/articles` → `APPROVED`）与投稿（`/me/articles` → `DRAFT`）。
+  `guide` 不做 `HELPER` 自审封堵（既有契约允许 HELPER `approve`，本轮不动）。
+- 前端文案统一去掉「草稿」：按钮改 `创建指南/创建活动/创建资源/创建版本/创建日程`，提示改
+  「…已建好并审核通过（管理员免审），点「发布」即可上线」；`AdminContentPage.legalActions` 放开 `publish`/`archive`。
+- 后端测试改法统一为「admin 建 → admin publish」+「helper 建 → submit → admin approve」；新增用例覆盖：
+  guide `adminApprovedUnpublishedGuideCanBeArchivedAndDeleted`、`guideWithoutVisibilityWindowPublishesAndReadsPublicly`；
+  calendar/changelog `adminApprovedUnpublished…CanBeArchivedAndDeleted`；
+  content `approvedUnpublishedCanBeArchivedAndDraftCanPublishDirectly`；
+  material `adminSubmissionSkipsReviewAndIsImmediatelyPublic`；
+  resource reload `versionSequenceContinuesAfterReloadInsteadOfCollidingWithExistingEntries`。
+- 文档：`docs/api-reference.md` 新增「### 管理后台免审直发（2026-12-16 定）」总表 + 规则（`:122` 起），
+  并补「可选字段为空不得 500（2026-12-17 补）」一条。
+
+**真容器验收（18135，真实登录 admin/helper 会话，脚本 `scratch/verify-exempt-publish.py`）揪出的两个 500**
+
+1. `guide` 不填可见期新建 → `publish` 成功、公开详情 `GET /guides/articles/{id}` **500**：
+   `isPublicVisible` 直接 `Instant.parse(guide.visibleFrom)`，字段可选为 null → NPE。
+   修法：判空放行（null = 立即可见 / 不过期）。红测 `GuideApiContractTest#guideWithoutVisibilityWindowPublishesAndReadsPublicly` 先复现 500 再转绿。
+2. `resource` 重启后首次 `POST /admin/items/{id}/versions` **500**：
+   `ResourceStore.bootstrap()` 读回库时不恢复 `idSeq`（恒 1000），重启后生成的 `ver-1001`
+   其下载入口 `entry-ver-1001` 撞 `resource_download_entries` 唯一约束（唯一键在 `download_entry_id`）；
+   修法：`bootstrap` 末尾 `restoreIdSeq()` 取已有 `ver-<数字>` 最大编号。红测
+   `ResourceReloadColumnCoverageIntegrationTest#versionSequenceContinuesAfterReloadInsteadOfCollidingWithExistingEntries`。
+   核查其余模块：activity/calendar/changelog/community/attendance/exam/whitelist/guide 都已有 seq 恢复，
+   onboarding 的 `applicationId` 已是随机后缀（07 已修），无第二处漏网。
+3. 验收脚本自身踩坑：material `complete` 是 **PATCH** 不是 POST；`upload-sessions/{id}/complete` 响应在 `data.items[0].assetId`；
+   changelog 创建 body 必须带 `groups[].type` 与 `items[].title/description/severity/component/publicSafe/sortOrder`；
+   resource 建版本要完整 `versionName/title/changelog/minecraftVersions/loader/fileSizeBytes/checksumSha256/downloadEntry`。
+4. 最终 37 项全 PASS（六模块 admin 建→APPROVED→publish→公开可见、APPROVED 未发布可归档、helper 建→DRAFT→submit→自审 403/42001→admin approve）。
+
+**测试与部署**
+
+- 后端全量：**950 tests, 0 failures, BUILD SUCCESS**（改完后首跑）；再补的两条红测转绿后：guide 11 测、resource reload 3 测全绿。
+- 前端：`npx vitest run` 106 files / 589 tests 全绿；`scripts/deploy-frontend.sh` 走完（--no-cache 重建，容器产物 `index-CEbK8Z-u.js` 与宿主一致）。
+- 后端容器：`package -DskipTests` → `docker compose build backend` → `up -d backend`；jar md5 与宿主一致；验收后已跑过修复版。
+- 本机 `mvn` 坏了仍走 java classpath；`-Dtest='A#x+B#y'` 的 `+` 合写实测不生效，分开跑。

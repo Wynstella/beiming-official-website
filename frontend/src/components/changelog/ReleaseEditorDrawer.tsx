@@ -237,7 +237,7 @@ export function ReleaseEditorDrawer({ onClose, onSubmit, busy = false, error, in
   return (
     <SideDrawer
       title={editing ? '编辑更新日志' : '新建更新日志'}
-      description={editing ? '改完保存，状态不变' : '先存草稿，之后走提交和审核'}
+      description={editing ? '改完保存，状态不变' : '管理员建好即已通过，直接发布即可；HELPER 建的仍需审核'}
       widthClass="max-w-[720px]"
       onClose={onClose}
     >
@@ -472,7 +472,7 @@ export function ReleaseEditorDrawer({ onClose, onSubmit, busy = false, error, in
           className="btn-ink w-full px-3 py-1.5 text-[13px] disabled:opacity-40"
           onClick={handleSubmit}
         >
-          {editing ? '保存修改' : '创建草稿'}
+          {editing ? '保存修改' : '创建版本'}
         </button>
       </div>
     </SideDrawer>

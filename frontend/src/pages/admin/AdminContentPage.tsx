@@ -79,7 +79,7 @@ const STATUS_TONE: Record<AdminContentStatus, string> = {
 
 /** 状态说明：每个状态只写「当前能做什么、下一步是什么」，不写通用解释。 */
 const STATUS_HINTS: Record<AdminContentStatus, string> = {
-  DRAFT: '草稿可继续编辑；提交审核后由管理员审阅。',
+  DRAFT: '草稿可继续编辑；后台管理员可直接发布，也可提交审核。',
   PENDING_REVIEW: '待审内容需要管理员填写审核意见后通过、驳回或要求修改。',
   APPROVED: '已通过审核；尚未发布时点「发布」才会出现在公开站点。',
   REJECTED: '已驳回；按审核意见修改后可重新提交审核。',
@@ -194,9 +194,10 @@ function legalActions(item: AdminContentItem) {
   return {
     edit: item.status !== 'ARCHIVED' && item.status !== 'DELETED',
     submit: editableState,
-    publish: item.status === 'OFFLINE' || (item.status === 'APPROVED' && !item.publishedAt),
+    // 后台只有 ADMIN/OWNER，发布权在他们手里：草稿/驳回/待修改也能一步发布（后端同样允许）。
+    publish: editableState || item.status === 'OFFLINE' || (item.status === 'APPROVED' && !item.publishedAt),
     offline: published,
-    archive: editableState || item.status === 'OFFLINE',
+    archive: editableState || item.status === 'OFFLINE' || (item.status === 'APPROVED' && !item.publishedAt),
     // 后端只拦「已发布」的删除；归档、待审都允许软删。
     delete: item.status !== 'DELETED' && !published,
     review: item.status === 'PENDING_REVIEW',
@@ -428,7 +429,7 @@ export function AdminContentPage() {
         categoryId: saved.categoryId ?? '',
         reason: '内容编辑',
       }))
-      setNotice(created ? '已创建草稿。' : '已保存修改。')
+      setNotice(created ? '内容已建好并审核通过（管理员免审），点「发布」即可上线。' : '已保存修改。')
       if (created) setPage(1)
       await loadList()
     } catch (error) {
@@ -638,7 +639,7 @@ export function AdminContentPage() {
             text={
               hasFilter
                 ? '当前状态、分类或关键词下没有匹配的内容。清除筛选可查看全部条目。'
-                : '站点还没有任何内容条目。新建第一条草稿，提交审核后才会公开。'
+                : '站点还没有任何内容条目。新建第一条内容（管理员免审，直接已通过），点「发布」即可上线。'
             }
             action={
               hasFilter ? (

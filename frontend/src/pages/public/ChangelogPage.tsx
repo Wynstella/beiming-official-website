@@ -65,7 +65,7 @@ export function ChangelogPage() {
     try {
       await createAdminRelease(payload)
       setEditorOpen(false)
-      setNotice(`已创建草稿 ${payload.versionName}，提交审核后才会公开。`)
+      setNotice(`已创建 ${payload.versionName}：管理员免审，状态已通过，点「发布」即可公开。`)
       setReloadKey((key) => key + 1)
     } catch (err) {
       // 英文错误码对用户没意义，换成人话；原文留控制台给排查

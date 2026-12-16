@@ -86,7 +86,7 @@ describe('指南管理 · 写入口', () => {
     await screen.findByText('1.1 客户端安装')
 
     fireEvent.click(screen.getByRole('button', { name: '新建指南' }))
-    fireEvent.click(screen.getByRole('button', { name: '创建草稿' }))
+    fireEvent.click(screen.getByRole('button', { name: '创建指南' }))
 
     expect(await screen.findByText('slug、标题、分类、正文都是必填项。')).toBeTruthy()
     expect(h.createAdminGuide).not.toHaveBeenCalled()
@@ -115,7 +115,7 @@ describe('指南管理 · 写入口', () => {
     await waitFor(() => expect(categorySelect.querySelectorAll('option').length).toBeGreaterThan(1))
     fireEvent.change(categorySelect, { target: { value: 'cat-basic' } })
 
-    fireEvent.click(screen.getByRole('button', { name: '创建草稿' }))
+    fireEvent.click(screen.getByRole('button', { name: '创建指南' }))
 
     await waitFor(() => expect(h.createAdminGuide).toHaveBeenCalledTimes(1))
     expect(h.createAdminGuide).toHaveBeenCalledWith(
