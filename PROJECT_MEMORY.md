@@ -3938,3 +3938,36 @@ if (!applicationId.startsWith("app-")) throw new ExamException(409, 43910, "onbo
 - 新测试文件：`GuestAdmissionFlowTest.java`、`RegisterPageContent.test.tsx`
 - 文档：`docs/api-reference.md` L869/L889/L929 三处补 GUEST 语义 / MINECRAFT_BOUND 路由 /
   通用卷重考 / GUEST 见习卷复核 / 模板回退口径
+
+## 2026-12-16 晚：真实注册用户全链路两个漏洞（A 建档占位名 / B 成员状态拿不到）
+
+花蝉说「都修」，B 走方案 1（core 新增只读契约让真实会话带出档案状态）。
+现场：容器里真实注册的 `x_chengzi` 走完 onboarding → 通用卷 → 方向卷 → 白名单通过后，
+`profile_members.display_name_snapshot` 写成 `Usr 9d755960-…`、`minecraft_id = Usr9d755960-…`
+（漏洞 A）；已通过白名单的人还能重走 onboarding、还能点开考（漏洞 B）。
+
+### 修法
+
+- 新增 `core.AuthUserSnapshotLookup`（auth 实现、profile 消费，`ObjectProvider` 可选消费）：
+  `AuthStore.snapshotByUserId` 给 displayName / status / roles / MC 绑定；`ProfileAuthContextProvider.targetUser`
+  改成三级——测试桩 `targetsByUserId` 优先 → 有 lookup 时按真实账号快照（查不到报 `404/43204`）→
+  切片测试无 lookup 才回落 `defaultTarget()`。`requireCurrent` 真实会话也带上 displayName 与 MC 绑定。
+  `requireGatewayContext` 路径仍用 userId 当显示名（未改）。
+- 新增 `core.MemberStatusLookup`（profile 实现、onboarding/exam 消费）：`ProfileStore.memberStatusOf`；
+  `onboardingStore` 注入 `wireMemberStatusLookup`、`TestOnboardingAuthProvider` 与 `TestExamAuthProvider`
+  真实会话（含 `trustedActor`）都带出档案状态。
+- onboarding：`profileSummary` 返回真实 `mem_*` 编号；`confirmRules` / `direction` / `advance` 三个写接口
+  补 `rejectExistingMember`（此前只有 `start` / `confirmProfile` 拦了，成员还能改方向、推进）→ 一律 `409/43812`。
+- exam：真实会话 `profileStatus` 不再恒 null → `409/43911` `member profile exists` 与 `REMOVED→RECHECK` 才真正生效。
+- 前端：`errorMessages` 43911 按 message 分流（`member profile exists` → 「已经是成员了」；指南 slug 冲突不变）；
+  `ExamPage` / `OnboardingPage` 读 `onboarding.nextAction.step === 'MEMBER_EXISTS'` → 不给开考/登记按钮，
+  改给「查看我的档案」/ 显示「入服流程已完成」。
+- 新增 `RealUserAdmissionFlowTest`（统一后端上下文 + 真实注册 `ses_*`）：注册 → 绑 MC → 通用卷 PASSED →
+  选 MODPACK → advance → 白名单自动放行 → 断言档案真名/真 MC 绑定、auth ACTIVE、`nextAction=MEMBER_EXISTS`、
+  `/me/start` `/me/direction` `409/43812`、`/exams/me/sessions` `409/43911`。
+
+### 验收
+
+- 后端全量 **944/944**（+1 新用例），`BUILD SUCCESS`（日志 `.local-docs/full-test-20261216.log`）
+- 前端全量 **586/586**，`npm run build` 成功（105 文件）
+- 未做：容器内重建后端实测（本机构建已过）、`x_chengzi` 那条占位档案回填修复（待定口径）
