@@ -98,8 +98,9 @@ class ExamModule {
     @Bean
     TestExamAuthProvider examAuthProvider(
             org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver,
+            org.springframework.beans.factory.ObjectProvider<cn.beiming.core.MemberStatusLookup> memberStatusLookup,
             @org.springframework.beans.factory.annotation.Value("${exam.auth.stub-tokens-enabled:false}") boolean stubTokensEnabled) {
-        return new TestExamAuthProvider(sessionResolver, stubTokensEnabled);
+        return new TestExamAuthProvider(sessionResolver, memberStatusLookup, stubTokensEnabled);
     }
 
     @Bean
@@ -2509,12 +2510,29 @@ class ExamStore implements cn.beiming.core.ExamHandoffResolver {
 
 class TestExamAuthProvider {
     private final org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver;
+    /** 成员档案状态查询（2026-12-16 漏洞 B）。切片测试拿不到实现时为 null，真实会话的 profileStatus 保持 null。 */
+    private final org.springframework.beans.factory.ObjectProvider<cn.beiming.core.MemberStatusLookup> memberStatusLookup;
     private final boolean stubTokensEnabled;
 
     TestExamAuthProvider(org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver,
+                         org.springframework.beans.factory.ObjectProvider<cn.beiming.core.MemberStatusLookup> memberStatusLookup,
                          boolean stubTokensEnabled) {
         this.sessionResolver = sessionResolver;
+        this.memberStatusLookup = memberStatusLookup;
         this.stubTokensEnabled = stubTokensEnabled;
+    }
+
+    /** 真实会话的档案状态：查不到 / 未装配 → null（语义是「还没建档」）。 */
+    private String memberProfileStatus(String userId) {
+        try {
+            cn.beiming.core.MemberStatusLookup lookup = memberStatusLookup == null ? null : memberStatusLookup.getIfAvailable();
+            if (lookup == null) {
+                return null;
+            }
+            return lookup.statusOf(userId).map(cn.beiming.core.MemberStatusLookup.MemberStatus::status).orElse(null);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
     ExamUser requireUser(String authorization, HttpServletRequest request) {
         if (AdmissionTrustedActor.hasGatewayContext(request)) {
@@ -2538,7 +2556,10 @@ class TestExamAuthProvider {
                 if (resolved.role() != null && !resolved.role().isBlank()) {
                     roles.add(resolved.role());
                 }
-                return new ExamUser(resolved.userId(), resolved.username(), roles, "ACTIVE", resolved.minecraftBinding(), null);
+                String displayName = resolved.displayName() == null || resolved.displayName().isBlank()
+                        ? resolved.username() : resolved.displayName();
+                return new ExamUser(resolved.userId(), displayName, roles, "ACTIVE", resolved.minecraftBinding(),
+                        memberProfileStatus(resolved.userId()));
             }
         }
 
@@ -2584,7 +2605,8 @@ class TestExamAuthProvider {
     private ExamUser trustedActor(HttpServletRequest request) {
         try {
             AdmissionTrustedActor.Actor actor = AdmissionTrustedActor.parse(request);
-            return new ExamUser(actor.userId(), actor.displayName(), actor.roles(), "ACTIVE", actor.minecraftBinding(), null);
+            return new ExamUser(actor.userId(), actor.displayName(), actor.roles(), "ACTIVE", actor.minecraftBinding(),
+                    memberProfileStatus(actor.userId()));
         } catch (IllegalArgumentException exception) {
             throw new ExamException(502, 46902, "auth incompatible");
         }

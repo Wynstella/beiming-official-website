@@ -687,6 +687,17 @@ class AuthLocalWebConfig {
         return userId -> store.resolveInvitationOrigin(userId);
     }
 
+    /**
+     * 账号快照查询（2026-12-16）：供 profile 白名单建档取真实显示名、状态、角色和 MC 绑定。
+     *
+     * <p>与 {@code InvitationOriginResolver} 同一个形状：auth 实现、下游通过
+     * {@code ObjectProvider} 可选消费；profile 的切片测试拿不到 auth 时自然缺席。
+     */
+    @Bean
+    cn.beiming.core.AuthUserSnapshotLookup authUserSnapshotLookup(AuthStore store) {
+        return store::snapshotByUserId;
+    }
+
 
     @Bean
     AuthPersistence authPersistence(ObjectProvider<JdbcTemplate> jdbcTemplate, ObjectMapper objectMapper) {
@@ -1703,6 +1714,33 @@ class AuthStore implements AuthSessionResolver {
     synchronized UserAccount userByUsernameForTests(String username) {
         String userId = userIdByUsername.get(username.toLowerCase(Locale.ROOT));
         return userId == null ? null : usersById.get(userId);
+    }
+
+    /**
+     * 账号快照（{@link cn.beiming.core.AuthUserSnapshotLookup} 的实现，2026-12-16）。
+     *
+     * <p>给 profile 白名单建档取「这个账号真实是谁」：显示名、账号状态、角色、MC 绑定。
+     * 之前 profile 拿不到这些，只能用 userId 拼出 {@code Usr 9d755960-…} 当显示名、编一个假 MC UUID。
+     */
+    synchronized java.util.Optional<cn.beiming.core.AuthUserSnapshotLookup.Snapshot> snapshotByUserId(String userId) {
+        if (userId == null || userId.isBlank()) {
+            return java.util.Optional.empty();
+        }
+        UserAccount user = usersById.get(userId);
+        if (user == null) {
+            return java.util.Optional.empty();
+        }
+        MinecraftBinding binding = user.minecraftBinding;
+        return java.util.Optional.of(new cn.beiming.core.AuthUserSnapshotLookup.Snapshot(
+                user.id,
+                user.username,
+                user.displayName == null || user.displayName.isBlank() ? user.username : user.displayName,
+                user.status,
+                Set.copyOf(user.roles),
+                binding == null ? null : binding.minecraftId,
+                binding == null ? null : binding.minecraftUuid,
+                binding == null || binding.verifiedAt == null ? null : binding.verifiedAt.toString(),
+                binding == null ? null : binding.source));
     }
 
     /**

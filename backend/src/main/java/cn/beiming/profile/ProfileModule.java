@@ -588,6 +588,18 @@ class ProfileEvidenceConfig {
     }
 
     /**
+     * 账号 → 档案状态只读查询（2026-12-16）。
+     *
+     * <p>onboarding / exam 通过 core 契约可选消费：切片测试未装配 profile 时拿不到实现，
+     * 它们照旧只看桩 token 自带的 profileStatus。真实运行时由本 bean 提供真实档案状态，
+     * 「已是成员不能重走准入 / 不能开考」的分支才会生效。
+     */
+    @Bean
+    cn.beiming.core.MemberStatusLookup memberStatusLookup(ProfileStore store) {
+        return store::memberStatusOf;
+    }
+
+    /**
      * 成员号 → 账号 id 的只读查询（2026-12-14）。
      *
      * <p>给 DM 的「从成员主页发私信」用：公开详情不下发 {@code userId}，
@@ -1295,11 +1307,18 @@ class ProfileAuthContextProvider {
      */
     private final org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver;
     private final boolean stubTokensEnabled;
+    /**
+     * 账号快照查询（2026-12-16）。可选注入：只加载 profile 的测试上下文没有 auth 模块，
+     * 拿不到实现时 targetUser 退回原有内存桩 / defaultTarget 行为。
+     */
+    private final org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthUserSnapshotLookup> userSnapshotLookup;
 
     ProfileAuthContextProvider(
             org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver,
+            org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthUserSnapshotLookup> userSnapshotLookup,
             @org.springframework.beans.factory.annotation.Value("${profile.auth.stub-tokens-enabled:false}") boolean stubTokensEnabled) {
         this.sessionResolver = sessionResolver;
+        this.userSnapshotLookup = userSnapshotLookup;
         this.stubTokensEnabled = stubTokensEnabled;
         // 桩 token 仍要预置，测试靠它认证；生产走真实会话解析，桩不会被命中。
         reset();
@@ -1403,8 +1422,12 @@ class ProfileAuthContextProvider {
                 if (resolved.role() != null && !resolved.role().isBlank()) {
                     roles.add(resolved.role());
                 }
-                return new AuthUser(resolved.userId(), resolved.username(), roles,
-                        new java.util.LinkedHashSet<>(resolved.permissions()), "ACTIVE", null);
+                return new AuthUser(resolved.userId(),
+                        resolved.displayName() == null || resolved.displayName().isBlank()
+                                ? resolved.username() : resolved.displayName(),
+                        roles,
+                        new java.util.LinkedHashSet<>(resolved.permissions()), "ACTIVE",
+                        bindingFromMap(resolved.minecraftBinding()));
             }
         }
 
@@ -1491,11 +1514,64 @@ class ProfileAuthContextProvider {
         if (missingTargets.contains(userId)) {
             throw new ApiException(43204, HttpStatus.NOT_FOUND, "auth user not found");
         }
-        AuthUser seeded = targetsByUserId.computeIfAbsent(userId, this::defaultTarget);
-        if (seeded.displayName == null || seeded.roles == null) {
+        // 测试桩（seedTarget / setTargetStatus）优先：这些 userId 是内存里预置的，
+        // 只存在于 targetsByUserId，不走真实账号快照。
+        AuthUser seeded = targetsByUserId.get(userId);
+        if (seeded != null) {
+            if (seeded.displayName == null || seeded.roles == null) {
+                throw new ApiException(46202, HttpStatus.BAD_GATEWAY, "auth incompatible");
+            }
+            return seeded.copy();
+        }
+        // 真实账号快照（2026-12-16 漏洞 A）：此前这里无条件走 defaultTarget，用 userId
+        // 拼出 "Usr 9d755960-…" 当显示名、按 userId 编一个假 MC UUID —— 每个真实玩家
+        // 审核通过后，公开名录与档案都是占位名和假身份。装配了 auth 就取真实账号；
+        // 取不到说明账号不存在，必须报 43204，不能再凭空造一个占位人。
+        cn.beiming.core.AuthUserSnapshotLookup lookup = userSnapshotLookup.getIfAvailable();
+        if (lookup != null) {
+            java.util.Optional<cn.beiming.core.AuthUserSnapshotLookup.Snapshot> found = lookup.findByUserId(userId);
+            if (found.isEmpty()) {
+                throw new ApiException(43204, HttpStatus.NOT_FOUND, "auth user not found");
+            }
+            cn.beiming.core.AuthUserSnapshotLookup.Snapshot snapshot = found.get();
+            MinecraftBinding binding = snapshot.minecraftId() == null && snapshot.minecraftUuid() == null
+                    ? null
+                    : mcAt(snapshot.minecraftId(), snapshot.minecraftUuid(), snapshot.verifiedAt(), snapshot.bindingSource());
+            return new AuthUser(snapshot.userId(), snapshot.displayName(), new LinkedHashSet<>(snapshot.roles()),
+                    new LinkedHashSet<>(), snapshot.status(), binding);
+        }
+        AuthUser fallback = targetsByUserId.computeIfAbsent(userId, this::defaultTarget);
+        if (fallback.displayName == null || fallback.roles == null) {
             throw new ApiException(46202, HttpStatus.BAD_GATEWAY, "auth incompatible");
         }
-        return seeded.copy();
+        return fallback.copy();
+    }
+
+    /** 把 auth 会话里的 Minecraft 绑定 map 转成 profile 侧的绑定记录；为空或字段不全时返回 null。 */
+    private static MinecraftBinding bindingFromMap(java.util.Map<String, Object> raw) {
+        if (raw == null) {
+            return null;
+        }
+        Object id = raw.get("minecraftId");
+        Object uuid = raw.get("minecraftUuid");
+        if (id == null && uuid == null) {
+            return null;
+        }
+        return mcAt(id == null ? null : String.valueOf(id), uuid == null ? null : String.valueOf(uuid),
+                raw.get("verifiedAt") == null ? null : String.valueOf(raw.get("verifiedAt")),
+                raw.get("source") == null ? null : String.valueOf(raw.get("source")));
+    }
+
+    private static MinecraftBinding mcAt(String minecraftId, String minecraftUuid, String verifiedAt, String source) {
+        Instant at = null;
+        if (verifiedAt != null && !verifiedAt.isBlank()) {
+            try {
+                at = Instant.parse(verifiedAt);
+            } catch (java.time.format.DateTimeParseException ignored) {
+                at = null;
+            }
+        }
+        return new MinecraftBinding(minecraftId, minecraftUuid, at, source);
     }
 
     private AuthUser defaultTarget(String userId) {
@@ -1735,6 +1811,27 @@ class ProfileStore {
     /** 账号对应的成员号；没有档案（PENDING_PROFILE）返回 null。 */
     synchronized String memberIdOfUser(String userId) {
         return memberIdByUserId.get(userId);
+    }
+
+    /**
+     * 账号对应的成员档案状态（{@link cn.beiming.core.MemberStatusLookup} 的实现，2026-12-16）。
+     *
+     * <p>onboarding / exam 靠它分辨「这个人已经是成员」：此前真实会话拿不到档案状态，
+     * 已通过白名单的人还能重走 onboarding、还能点开考（409/43911 永远不触发）。
+     */
+    synchronized java.util.Optional<cn.beiming.core.MemberStatusLookup.MemberStatus> memberStatusOf(String userId) {
+        if (userId == null || userId.isBlank()) {
+            return java.util.Optional.empty();
+        }
+        String memberId = memberIdByUserId.get(userId);
+        if (memberId == null) {
+            return java.util.Optional.empty();
+        }
+        MemberProfile profile = profilesById.get(memberId);
+        if (profile == null) {
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.of(new cn.beiming.core.MemberStatusLookup.MemberStatus(memberId, profile.status));
     }
 
     /** 档案当前的显示名快照；档案不存在时返回空串，方便调用方直接 equals 比较。 */

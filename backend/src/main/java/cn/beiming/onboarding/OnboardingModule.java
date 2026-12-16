@@ -45,12 +45,16 @@ import java.util.concurrent.ConcurrentHashMap;
 @Configuration
 class OnboardingModule {
     @Bean
-    OnboardingStore onboardingStore(OnboardingTestControls testControls, OnboardingPersistence onboardingPersistence) {
+    OnboardingStore onboardingStore(OnboardingTestControls testControls, OnboardingPersistence onboardingPersistence,
+                                    org.springframework.beans.factory.ObjectProvider<cn.beiming.core.MemberStatusLookup> memberStatusLookup) {
         // 用静态持有者而不是任何形式的注入：onboardingStore ↔ examStore 双向依赖，
         // Spring 的静态图分析对 ObjectProvider / Supplier / ApplicationContext 参数都照样记边，
         // allow-circular-references 也救不了构造器环。ExamGateHolder 是普通静态类，图上零依赖边。
         OnboardingStore store = new OnboardingStore(testControls, onboardingPersistence,
                 cn.beiming.core.ExamGateHolder::get);
+        // 真实成员档案状态（2026-12-16 漏洞 B）：真实会话此前拿不到档案状态，
+        // 「已是成员不能重走准入」永不触发。延迟取，切片测试拿不到实现时为 null。
+        store.wireMemberStatusLookup(() -> memberStatusLookup.getIfAvailable());
         store.seed();
         return store;
     }
@@ -64,8 +68,9 @@ class OnboardingModule {
     @Bean
     TestOnboardingAuthProvider onboardingAuthProvider(
             org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver,
+            org.springframework.beans.factory.ObjectProvider<cn.beiming.core.MemberStatusLookup> memberStatusLookup,
             @org.springframework.beans.factory.annotation.Value("${onboarding.auth.stub-tokens-enabled:false}") boolean stubTokensEnabled) {
-        return new TestOnboardingAuthProvider(sessionResolver, stubTokensEnabled);
+        return new TestOnboardingAuthProvider(sessionResolver, memberStatusLookup, stubTokensEnabled);
     }
 
     /**
@@ -338,6 +343,15 @@ class OnboardingStore {
      * Spring 直接拒绝启动。切片测试里 supplier 返回 null，按「已通过」处理。
      */
     private final java.util.function.Supplier<cn.beiming.core.ExamGateResolver> examGateSupplier;
+    /**
+     * 成员档案状态查询（2026-12-16 漏洞 B）。延迟取：装配了 profile 时拿到真实实现，
+     * 切片测试里为 null。仅用于把 profileSummary 的占位 memberId 换成真实 mem_*。
+     */
+    private java.util.function.Supplier<cn.beiming.core.MemberStatusLookup> memberStatusLookup = () -> null;
+
+    void wireMemberStatusLookup(java.util.function.Supplier<cn.beiming.core.MemberStatusLookup> supplier) {
+        this.memberStatusLookup = supplier == null ? () -> null : supplier;
+    }
 
     OnboardingStore(OnboardingTestControls testControls, OnboardingPersistence persistence) {
         this(testControls, persistence, (java.util.function.Supplier<cn.beiming.core.ExamGateResolver>) () -> null);
@@ -510,6 +524,9 @@ class OnboardingStore {
         }
         ApplicationRecord app = requireCurrent(user);
         requireNotBlocked(app);
+        // 已是 ACTIVE/INACTIVE 成员时，二次确认守则也不该成功（2026-12-16 漏洞 B：
+        // start / confirmProfile 都拦了，这三个同级写接口漏了，成员还能改方向和推进）。
+        rejectExistingMember(user);
         failBeforeWrite(request);
         app.ruleConfirmation = ruleConfirmation();
         app.updatedAt = nowIso();
@@ -540,6 +557,7 @@ class OnboardingStore {
         if (replay != null) return replay.value();
         ApplicationRecord app = requireCurrent(user);
         requireNotBlocked(app);
+        rejectExistingMember(user);
         if ("READY_FOR_EXAM".equals(app.status) || "WAITING_EXAM".equals(app.status)) {
             throw new OnboardingException(409, 43815, "direction locked");
         }
@@ -570,6 +588,7 @@ class OnboardingStore {
         if (replay != null) return replay.value();
         ApplicationRecord app = requireCurrent(user);
         requireNotBlocked(app);
+        rejectExistingMember(user);
         requireCompleteBinding(user);
         requireProfileWrite(user, request);
         RuleSummary rule = requireRuleForWrite(user, request);
@@ -934,9 +953,26 @@ class OnboardingStore {
     }
 
     private Map<String, Object> profileSummary(AuthContext user) {
-        if (user == null || user.profileStatus() == null || user.profileStatus().startsWith("PROFILE_")) return null;
+        if (user == null) return null;
+        String minecraftId = user.minecraftBinding() == null ? null
+                : (user.minecraftBinding().get("minecraftId") == null ? null : String.valueOf(user.minecraftBinding().get("minecraftId")));
+        // 真实档案优先（2026-12-16 漏洞 B）：真实会话此前 profileStatus 恒 null，
+        // profileSummary 永远是 null，memberId 也只能拿 "member-" + userId 硬拼。
+        try {
+            cn.beiming.core.MemberStatusLookup lookup = memberStatusLookup.get();
+            if (lookup != null) {
+                java.util.Optional<cn.beiming.core.MemberStatusLookup.MemberStatus> found = lookup.statusOf(user.userId());
+                if (found.isPresent() && Set.of("ACTIVE", "INACTIVE", "REMOVED", "SUSPENDED").contains(found.get().status())) {
+                    return mapOf("memberId", found.get().memberId(), "status", found.get().status(),
+                            "displayName", user.displayName(), "minecraftId", minecraftId, "snapshotAt", nowIso());
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // profile 读取抖动不该把 onboarding 进度整条打挂；回落到下面的桩状态
+        }
+        if (user.profileStatus() == null || user.profileStatus().startsWith("PROFILE_")) return null;
         if (!"ACTIVE".equals(user.profileStatus()) && !"INACTIVE".equals(user.profileStatus()) && !"REMOVED".equals(user.profileStatus()) && !"SUSPENDED".equals(user.profileStatus())) return null;
-        return mapOf("memberId", "member-" + user.userId(), "status", user.profileStatus(), "displayName", user.displayName(), "minecraftId", user.minecraftBinding() == null ? null : user.minecraftBinding().get("minecraftId"), "snapshotAt", nowIso());
+        return mapOf("memberId", "member-" + user.userId(), "status", user.profileStatus(), "displayName", user.displayName(), "minecraftId", minecraftId, "snapshotAt", nowIso());
     }
 
     private RuleSummary ruleForRead(AuthContext user, HttpServletRequest request, List<String> degradeReasons) {
@@ -1355,12 +1391,29 @@ class OnboardingStore {
 
 class TestOnboardingAuthProvider {
     private final org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver;
+    /** 成员档案状态查询（2026-12-16 漏洞 B）。切片测试拿不到实现时为 null，真实会话的 profileStatus 保持 null。 */
+    private final org.springframework.beans.factory.ObjectProvider<cn.beiming.core.MemberStatusLookup> memberStatusLookup;
     private final boolean stubTokensEnabled;
 
     TestOnboardingAuthProvider(org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver,
+                               org.springframework.beans.factory.ObjectProvider<cn.beiming.core.MemberStatusLookup> memberStatusLookup,
                                boolean stubTokensEnabled) {
         this.sessionResolver = sessionResolver;
+        this.memberStatusLookup = memberStatusLookup;
         this.stubTokensEnabled = stubTokensEnabled;
+    }
+
+    /** 真实会话的档案状态：查不到 / 未装配 → null（语义是「还没建档」，不能把没档案的人当成已入服）。 */
+    private String memberProfileStatus(String userId) {
+        try {
+            cn.beiming.core.MemberStatusLookup lookup = memberStatusLookup == null ? null : memberStatusLookup.getIfAvailable();
+            if (lookup == null) {
+                return null;
+            }
+            return lookup.statusOf(userId).map(cn.beiming.core.MemberStatusLookup.MemberStatus::status).orElse(null);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
     AuthContext requireUser(String authorization, HttpServletRequest request) {
         if (AdmissionTrustedActor.hasGatewayContext(request)) {
@@ -1384,7 +1437,10 @@ class TestOnboardingAuthProvider {
                 if (resolved.role() != null && !resolved.role().isBlank()) {
                     roles.add(resolved.role());
                 }
-                return new AuthContext(resolved.userId(), resolved.username(), roles, "ACTIVE", resolved.minecraftBinding(), null);
+                String displayName = resolved.displayName() == null || resolved.displayName().isBlank()
+                        ? resolved.username() : resolved.displayName();
+                return new AuthContext(resolved.userId(), displayName, roles, "ACTIVE",
+                        resolved.minecraftBinding(), memberProfileStatus(resolved.userId()));
             }
         }
 
@@ -1435,7 +1491,8 @@ class TestOnboardingAuthProvider {
     private AuthContext trustedActor(HttpServletRequest request) {
         try {
             AdmissionTrustedActor.Actor actor = AdmissionTrustedActor.parse(request);
-            return new AuthContext(actor.userId(), actor.displayName(), actor.roles(), "ACTIVE", actor.minecraftBinding(), null);
+            return new AuthContext(actor.userId(), actor.displayName(), actor.roles(), "ACTIVE",
+                    actor.minecraftBinding(), memberProfileStatus(actor.userId()));
         } catch (IllegalArgumentException exception) {
             throw new OnboardingException(502, 46802, "auth incompatible");
         }
