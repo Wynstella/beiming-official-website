@@ -158,8 +158,15 @@ export function ChangelogDetailPage() {
     }
   }
 
+  // 状态动作按角色分档，和后端对齐：
+  // HELPER 只放 submit / approve / reject / request-changes（transitionStaff）；
+  // publish / offline / archive / delete 是 requireAdmin —— 给 HELPER 摆出来只会 403。
+  const ADMIN_ONLY_ACTIONS: ReadonlySet<string> = new Set(['publish', 'offline', 'archive', 'delete'])
+  const canAdmin = hasRole('ADMIN')
   const adminActions: TransitionAction[] = adminRelease
-    ? allowedActionsFor(adminRelease.status).map((action) => ({
+    ? allowedActionsFor(adminRelease.status)
+        .filter((action) => canAdmin || !ADMIN_ONLY_ACTIONS.has(action))
+        .map((action) => ({
         key: action,
         label: ACTION_META[action].label,
         tone: ACTION_META[action].danger ? ('danger' as const) : undefined,

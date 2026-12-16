@@ -277,7 +277,7 @@ export function GuideInlineEditor({
           error={error}
           notice={notice}
           onAction={transition}
-          hint="保存正文和状态流转是两步：先保存，再提交审核。"
+          hint="保存正文和状态流转是两步：先保存，再做状态流转。"
         />
 
         <section>

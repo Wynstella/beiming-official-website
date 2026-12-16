@@ -47,16 +47,22 @@ vi.mock('../../api/modules/community', () => ({
   unbookmarkRelease: (id: string) => unbookmarkRelease(id),
 }))
 
-/* 管理侧栏只在 staff 登录后出现；mockUser 用来单独模拟「普通登录用户」 */
+/* 管理侧栏只在 staff 登录后出现；mockUser 用来单独模拟「普通登录用户」。
+   mockRole 决定 staff 的具体身份：ADMIN 能发布/下线/归档，HELPER 只能推审核链。 */
 let mockStaff = false
+let mockRole = 'ADMIN'
 let mockUser: { userId: string; role: string } | null = null
+const ROLE_RANK: Record<string, number> = { OWNER: 3, ADMIN: 2, HELPER: 1, USER: 0 }
 vi.mock('../../hooks/usePermissions', () => ({
-  usePermissions: () => ({
-    user: mockStaff ? { userId: 'usr_admin', role: 'ADMIN' } : mockUser,
-    canAccessAdmin: mockStaff,
-    hasRole: () => mockStaff,
-    hasCapability: () => false,
-  }),
+  usePermissions: () => {
+    const role = mockStaff ? mockRole : mockUser?.role ?? 'USER'
+    return {
+      user: mockStaff ? { userId: 'usr_admin', role } : mockUser,
+      canAccessAdmin: mockStaff,
+      hasRole: (required: string) => (ROLE_RANK[role] ?? 0) >= (ROLE_RANK[required] ?? 99),
+      hasCapability: () => false,
+    }
+  },
 }))
 
 const getAdminRelease = vi.fn(async (_id: string): Promise<unknown> => ({
@@ -133,6 +139,35 @@ describe('更新日志详情页', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('十二月版本更新')
     expect(screen.getByText('活动报名')).toBeTruthy()
     expect(screen.queryByRole('navigation', { name: '相邻内容' })).toBeNull()
+  })
+
+  it('HELPER 能打开侧栏推审核链，但看不到 requireAdmin 的发布/归档动作', async () => {
+    mockStaff = true
+    mockRole = 'HELPER'
+    // 已通过、待发布：HELPER 打开侧栏时后端 publish 会 403，界面不该摆这个按钮
+    getAdminRelease.mockResolvedValueOnce({
+      release: {
+        releaseId: 'r-1',
+        slug: 'v1-2-0',
+        versionName: 'v1.2.0',
+        title: '十二月版本更新',
+        type: 'SERVER_VERSION',
+        status: 'APPROVED',
+        visibility: 'PUBLIC',
+        summary: '本月更新',
+        body: '正文',
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      },
+    })
+    renderPage()
+    expect(await screen.findByText('十二月版本更新')).toBeTruthy()
+    fireEvent.click(screen.getByText('管理此版本'))
+    await waitFor(() => expect(getAdminRelease).toHaveBeenCalledWith('r-1'))
+
+    expect(await screen.findByText('已通过')).toBeTruthy()
+    expect(screen.queryByText('发布')).toBeNull()
+    mockRole = 'ADMIN'
   })
 
   it('未登录看不到管理入口', async () => {
