@@ -4100,3 +4100,28 @@ if (!applicationId.startsWith("app-")) throw new ExamException(409, 43910, "onbo
 - 前端：`npx vitest run` 106 files / 589 tests 全绿；`scripts/deploy-frontend.sh` 走完（--no-cache 重建，容器产物 `index-CEbK8Z-u.js` 与宿主一致）。
 - 后端容器：`package -DskipTests` → `docker compose build backend` → `up -d backend`；jar md5 与宿主一致；验收后已跑过修复版。
 - 本机 `mvn` 坏了仍走 java classpath；`-Dtest='A#x+B#y'` 的 `+` 合写实测不生效，分开跑。
+
+## 2026-12-17 03:4x：全量测试暴露的 community `edited` 假阴性（显式 edited_at）＋前端入口角色错位收口
+
+**后端**
+
+- 全量 `mvn test` 956 测里 1 红：`CommunityEngagementCoreBehaviorContractTest#publishedPostIsEditableWithinWindowButRechecked`（第 521 行 `edited` 该为 true 却是 false）。
+  根因不是「偶发」：`edited` 原来用 `updatedAt != submittedAt` 推导。两处都错——
+  ① Windows 上 `Instant.now()` 时钟刻度粗（连续 20000 次 19995 次同值），submit 后紧接着 patch 撞同一时间戳 → 改过的帖显示「未编辑」；
+  ② 审核/置顶/下架/归档都刷 `updatedAt`，没改过的帖被标成「已编辑」。
+- 修法：新增迁移 `V53__add_edited_at_to_community_posts.sql` 加 `community_posts.edited_at`（不做历史回填，旧的 `updated_at > submitted_at` 分不清作者编辑还是管理员动作）；
+  `PostRecord.editedAt`、`postView` 改 `edited = editedAt != null` 并多返回 `editedAt`；`updatePost` 仅对已提交帖（`APPROVED`/`PENDING_REVIEW`）写 `editedAt`；
+  `CommunityPostgresPersistence` upsert/load/hydrate 三处带上 `edited_at`。docs `:542` 口径同步改。
+- 测试：`editedFlagOnlyReflectsAuthorEditsOnSubmittedPosts`（草稿改不算 / 置顶不误标 / 已发布改才算）、`editingPublishedPostWritesEditedAtAndSurvivesReload` + 既有持久化用例补「审核置顶后 edited_at 仍空」。
+
+**前端（角色入口对齐后端，收敛「看得到点了 403」）**
+
+- `AnnouncementListPage`「新建公告」：`hasRole('HELPER')` → `hasRole('ADMIN')`（`POST /content/admin/items` 只收 ADMIN/OWNER）。
+- `ChangelogPage`「新建更新日志」与 `ChangelogDetailPage`「管理此版本」：`user ?` → `hasRole('HELPER')`（`requireStaff`）。
+- `ChangelogDetailPage` 管理侧栏动作按角色过滤：`publish/offline/archive/delete` 只给 ADMIN（`requireAdmin`），HELPER 只见 submit/approve/reject/request-changes。
+- `GuideInlineEditor` hint 改「先保存，再做状态流转」（管理员场景没有「提交审核」那步）。
+- 前端 592/592（106 files）全绿。
+
+**测试口径**
+
+- 后端全量：956 测（含新增 2 条）。
