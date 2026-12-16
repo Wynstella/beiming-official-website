@@ -743,5 +743,21 @@ describe('进服全流程状态矩阵', () => {
     const btns = screen.queryAllByRole('button', { name: '开始考试' })
     expect(btns.length === 0 || (btns[0] as HTMLButtonElement).disabled).toBe(true)
   })
+
+  // ⑯ 已是成员（后端口径 MEMBER_EXISTS）：不给开考按钮，给「查看我的档案」
+  it('⑯ 已是成员：nextAction=MEMBER_EXISTS 时没有开考按钮，改给档案入口', async () => {
+    currentRole = 'USER'
+    getCurrentWhitelistApplication.mockResolvedValue({
+      applicationId: 'app-1', serverType: 'MODPACK', reviewDirection: 'GENERAL', status: 'APPROVED',
+    })
+    getOnboardingProgress.mockResolvedValue({
+      ...mkSteps({ GENERAL_EXAM_PASSED: 'COMPLETED', DIRECTION_SELECTED: 'COMPLETED' }),
+      nextAction: { step: 'MEMBER_EXISTS', label: 'Member profile exists' },
+    } as never)
+    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    expect(await screen.findByText('已经是成员了')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '开始考试' })).toBeNull()
+    expect(screen.getByRole('link', { name: /查看我的档案/ }).getAttribute('href')).toBe('/me/profile')
+  })
 })
 })

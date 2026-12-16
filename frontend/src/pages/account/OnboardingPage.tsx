@@ -186,7 +186,11 @@ export function OnboardingPage() {
    * 当前该做的这一步。顺序与后端 `OnboardingModule.steps()` 完全一致 ——
    * 这里硬排一遍是因为后端给的是 8 条线，玩家看不出「哪条是我现在要动的」。
    */
+  const memberExists = data?.nextAction?.step === 'MEMBER_EXISTS'
   const phase = useMemo(() => {
+    // 已是成员（后端 nextAction.step=MEMBER_EXISTS，2026-12-16）：入服流程已走完，
+    // 不能再给「开始登记」之类入口——点了必然吃 409/43812。
+    if (memberExists) return 'done' as const
     if (!hasApplication) return 'start' as const
     // 2026-12-15：MINECRAFT_BOUND 原来没有前端步骤 —— 未绑定用户直接看到「确认个人资料」，
     // 点下去吃 409/43813。绑定放在这一步内嵌完成（走 PUT /auth/me/minecraft-binding）。
@@ -196,7 +200,7 @@ export function OnboardingPage() {
     if (!generalDone) return 'exam' as const
     if (!directionDone) return 'direction' as const
     return 'done' as const
-  }, [hasApplication, boundDone, profileDone, rulesDone, generalDone, directionDone])
+  }, [memberExists, hasApplication, boundDone, profileDone, rulesDone, generalDone, directionDone])
 
   /** 左侧引导线的五段 —— 与右栏五个 phase 一一对应，名字必须一致。 */
   const timeline = useMemo(

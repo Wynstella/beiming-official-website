@@ -67,4 +67,12 @@ describe('describeApiError', () => {
     expect(guide).toContain('7 天')
     expect(guide).not.toContain('卷子')
   })
+
+  it('43911 两个模块共用：考试「已是成员」与指南 slug 冲突按 message 分流', () => {
+    const exam = describeApiError(43911, 'member profile exists')
+    expect(exam).toContain('已经是成员')
+    expect(exam).not.toContain('slug')
+    // 指南侧文案不变
+    expect(describeApiError(43911, 'slug conflict')).toContain('slug')
+  })
 })

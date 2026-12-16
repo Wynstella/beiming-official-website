@@ -115,6 +115,13 @@ const CODE_MESSAGE_OVERRIDES: Array<{ code: number; match: RegExp; text: string 
     match: /restore window expired/i,
     text: '这次修改已超过 7 天撤回窗口，不能再撤回了',
   },
+  // 43911 也是复用码：指南 = slug 冲突，exam = 成员已激活不能再考试（后端 message "member profile exists"）。
+  // 不分流的话，已是成员的玩家点开考会看到「slug 已被其他指南占用」，完全看不懂。
+  {
+    code: 43911,
+    match: /member profile exists/i,
+    text: '你已经是成员了，不用再考一次。去「我的档案」看看吧。',
+  },
 ]
 
 /**

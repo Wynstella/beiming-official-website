@@ -219,6 +219,7 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
     steps?: Array<{ key?: string; status?: string }>
     reviewDirection?: string | null
     serverType?: string | null
+    nextAction?: { step?: string; label?: string } | null
   } | null>(null)
 
   const refreshProgress = () => {
@@ -436,6 +437,11 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
   })()
 
   const nextAction = (() => {
+    // 已是成员（后端 onboarding.nextAction.step=MEMBER_EXISTS，2026-12-16 漏洞 B）：
+    // 入服流程已经走完，不能再给「开始考试」——点了必然吃 409/43911。
+    if (onboarding?.nextAction?.step === 'MEMBER_EXISTS') {
+      return { kind: 'member' as const, label: '查看我的档案' }
+    }
     const key = steps[currentStepIndex]?.key
     // 这一步该干的事，按「离得最近的阻碍」排序，而不是按「有没有申请」一刀切。
     // 通用测试和选方向都在 onboarding 里办，跟入服申请无关 —— 先判它们，
@@ -942,24 +948,28 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
             <div className="min-w-0">
               <p className="text-[11px] tracking-[0.18em] text-rice-50/60">下一步</p>
               <p className="mt-1.5 font-display text-lg">
-                {nextAction.kind === 'apply'
-                  ? '先填一份入服申请'
-                  : nextAction.kind === 'onboarding'
-                    ? nextAction.label.replace('去', '')
-                    : retakeBlocked
-                      ? '等管理员放行后再考'
-                      : '可以开始这次考核了'}
+                {nextAction.kind === 'member'
+                  ? '已经是成员了'
+                  : nextAction.kind === 'apply'
+                    ? '先填一份入服申请'
+                    : nextAction.kind === 'onboarding'
+                      ? nextAction.label.replace('去', '')
+                      : retakeBlocked
+                        ? '等管理员放行后再考'
+                        : '可以开始这次考核了'}
               </p>
               <p className="mt-1 text-xs leading-relaxed text-rice-50/75">
-                {nextAction.kind === 'apply'
-                  ? '方向和服型都定在申请里，之后才是考试。'
-                  : nextAction.kind === 'onboarding'
-                    ? '在「入服申请」那边办，办完回来这里会自动接着走。'
-                    : retakeBlocked
-                      ? '上一次没通过，需要管理员放行；现在点也不会发卷。'
-                      : steps[currentStepIndex]?.key === 'general'
-                        ? '客观题，交卷即时判分。不用等入服申请，现在就能考。'
-                        : '交卷先自动判分，需要人工复核的题由评审批阅。'}
+                {nextAction.kind === 'member'
+                  ? '准入流程已经走完，不用再考一次。'
+                  : nextAction.kind === 'apply'
+                    ? '方向和服型都定在申请里，之后才是考试。'
+                    : nextAction.kind === 'onboarding'
+                      ? '在「入服申请」那边办，办完回来这里会自动接着走。'
+                      : retakeBlocked
+                        ? '上一次没通过，需要管理员放行；现在点也不会发卷。'
+                        : steps[currentStepIndex]?.key === 'general'
+                          ? '客观题，交卷即时判分。不用等入服申请，现在就能考。'
+                          : '交卷先自动判分，需要人工复核的题由评审批阅。'}
               </p>
             </div>
             {nextAction.kind === 'exam' ? (
@@ -974,7 +984,13 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
               </button>
             ) : (
               <Link
-                to={nextAction.kind === 'apply' ? ROUTES.MY_WHITELIST : ROUTES.ONBOARDING}
+                to={
+                  nextAction.kind === 'member'
+                    ? ROUTES.PROFILE
+                    : nextAction.kind === 'apply'
+                      ? ROUTES.MY_WHITELIST
+                      : ROUTES.ONBOARDING
+                }
                 className="shrink-0 rounded-md bg-rice-50 px-5 py-2 font-display text-sm text-indigo transition-opacity hover:opacity-90"
               >
                 {nextAction.label}　→

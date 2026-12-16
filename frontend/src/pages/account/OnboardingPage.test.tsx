@@ -290,4 +290,17 @@ describe('OnboardingPage 入服流程', () => {
     expect(body.reviewDirection).toBe('TRAINEE')
     await waitFor(() => expect(advanceOnboarding).toHaveBeenCalledTimes(1))
   })
+
+  it('已是成员（nextAction=MEMBER_EXISTS）→ 直接显示流程已完成，不给「开始准入登记」', async () => {
+    getOnboardingProgress.mockImplementation(async () => ({
+      currentStep: 'ACCOUNT_READY',
+      status: 'NOT_STARTED',
+      applicationId: null,
+      nextAction: { step: 'MEMBER_EXISTS', label: 'Member profile exists' },
+      steps: [],
+    }))
+    renderPage()
+    await waitFor(() => expect(screen.getByText('入服流程已完成')).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: /开始准入登记/ })).not.toBeInTheDocument()
+  })
 })
