@@ -288,10 +288,7 @@ class ActivityReloadIntegrationTest {
         String activityId = created.at("/data/activityId").asText();
         assertThat(activityId).isNotBlank();
 
-        send(HttpMethod.POST, "/api/v1/activity/admin/events/" + activityId + "/submit",
-                Map.of("reason", "提交审核", "idempotencyKey", tag + "-submit"), "helper-token", 200);
-        send(HttpMethod.PATCH, "/api/v1/activity/admin/events/" + activityId + "/approve",
-                Map.of("reviewComment", "通过", "reason", "审核通过", "idempotencyKey", tag + "-approve"), "helper-token", 200);
+        // ADMIN 创建即 APPROVED（免审），直接发布。
         send(HttpMethod.PATCH, "/api/v1/activity/admin/events/" + activityId + "/publish",
                 Map.of("reason", "发布活动", "idempotencyKey", tag + "-publish"), "admin-token", 200);
 

@@ -97,8 +97,7 @@ class ChangelogPostgreSqlPersistenceIntegrationTest {
         assertThat(created.at("/code").asInt()).isZero();
         String releaseId = created.at("/data/releaseId").asText();
 
-        exchange(HttpMethod.POST, "/api/v1/changelog/admin/releases/" + releaseId + "/submit", bearerHeaders("helper-token", requestId("release-submit")), Map.of("reason", "提交审核", "idempotencyKey", "submit-" + randomKey()));
-        exchange(HttpMethod.PATCH, "/api/v1/changelog/admin/releases/" + releaseId + "/approve", bearerHeaders("helper-token", requestId("release-approve")), Map.of("reviewComment", "审核通过", "reason", "符合更新日志规则", "idempotencyKey", "approve-" + randomKey()));
+        // ADMIN 创建即 APPROVED（免审），直接发布。
         exchange(HttpMethod.PATCH, "/api/v1/changelog/admin/releases/" + releaseId + "/publish", bearerHeaders("admin-token", requestId("release-publish")), Map.of("reason", "发布更新日志", "idempotencyKey", "publish-" + randomKey()));
 
         try (Connection connection = openConnection()) {
@@ -161,8 +160,6 @@ class ChangelogPostgreSqlPersistenceIntegrationTest {
     private String createPublishedRelease(String purpose) throws Exception {
         JsonNode created = exchange(HttpMethod.POST, "/api/v1/changelog/admin/releases", bearerHeaders("admin-token", requestId("setup-create-" + purpose)), releaseBody("release-" + purpose));
         String releaseId = created.at("/data/releaseId").asText();
-        exchange(HttpMethod.POST, "/api/v1/changelog/admin/releases/" + releaseId + "/submit", bearerHeaders("helper-token", requestId("setup-submit-" + purpose)), Map.of("reason", "提交审核", "idempotencyKey", "submit-" + purpose));
-        exchange(HttpMethod.PATCH, "/api/v1/changelog/admin/releases/" + releaseId + "/approve", bearerHeaders("helper-token", requestId("setup-approve-" + purpose)), Map.of("reviewComment", "审核通过", "reason", "符合更新日志规则", "idempotencyKey", "approve-" + purpose));
         exchange(HttpMethod.PATCH, "/api/v1/changelog/admin/releases/" + releaseId + "/publish", bearerHeaders("admin-token", requestId("setup-publish-" + purpose)), Map.of("reason", "发布更新日志", "idempotencyKey", "publish-" + purpose));
         return releaseId;
     }

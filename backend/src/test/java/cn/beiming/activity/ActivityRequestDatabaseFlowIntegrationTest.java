@@ -86,14 +86,14 @@ class ActivityRequestDatabaseFlowIntegrationTest {
         assertThat(response.statusCode()).isEqualTo(201);
         JsonNode json = objectMapper.readTree(response.body());
         assertThat(json.at("/code").asInt()).isZero();
-        assertThat(json.at("/data/status").asText()).isEqualTo("DRAFT");
+        assertThat(json.at("/data/status").asText()).isEqualTo("APPROVED");
         assertThat(json.at("/data/createdBy").asText()).isEqualTo("admin-user");
         String activityId = json.at("/data/activityId").asText();
 
         try (Connection connection = openConnection()) {
             assertSingleValue(connection,
                     "SELECT status FROM activity_flow_events WHERE flow_id = ? AND activity_id = ? AND action = 'ACTIVITY_CREATED'",
-                    FLOW_ID, activityId, "DRAFT");
+                    FLOW_ID, activityId, "APPROVED");
             assertSingleValue(connection,
                     "SELECT created_by FROM activity_flow_events WHERE flow_id = ? AND activity_id = ? AND action = 'ACTIVITY_CREATED'",
                     FLOW_ID, activityId, "admin-user");
@@ -273,8 +273,7 @@ class ActivityRequestDatabaseFlowIntegrationTest {
         );
         assertThat(created.statusCode()).isEqualTo(201);
         String activityId = objectMapper.readTree(created.body()).at("/data/activityId").asText();
-        exchangeOk(HttpMethod.POST, "/api/v1/activity/admin/events/" + activityId + "/submit", "helper-token", "req-setup-submit-" + purpose, Map.of("reason", "提交审核", "idempotencyKey", purpose + "-submit-" + randomKey()));
-        exchangeOk(HttpMethod.PATCH, "/api/v1/activity/admin/events/" + activityId + "/approve", "helper-token", "req-setup-approve-" + purpose, reviewBody(purpose + "-approve-" + randomKey()));
+        // ADMIN 创建即 APPROVED（免审），不再绕 submit/approve；发布仍单独一步。
         exchangeOk(HttpMethod.PATCH, "/api/v1/activity/admin/events/" + activityId + "/publish", "admin-token", "req-setup-publish-" + purpose, Map.of("reason", "发布活动", "idempotencyKey", purpose + "-publish-" + randomKey()));
         return activityId;
     }

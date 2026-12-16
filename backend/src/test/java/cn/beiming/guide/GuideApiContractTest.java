@@ -323,7 +323,7 @@ class GuideApiContractTest {
         JsonNode guide = performJson(post("/api/v1/guides/admin/articles")
                 .header("Authorization", bearer("admin-token")), validGuide("admin-flow", "admin-flow"), 201);
         String guideId = guide.at("/data/guideId").asText();
-        assertThat(guide.at("/data/status").asText()).isEqualTo("DRAFT");
+        assertThat(guide.at("/data/status").asText()).isEqualTo("APPROVED");
         assertThat(guide.at("/data/currentVersion").asInt()).isEqualTo(1);
 
         performJson(get("/api/v1/guides/admin/articles")
@@ -368,11 +368,21 @@ class GuideApiContractTest {
         performJson(patch("/api/v1/guides/admin/articles/" + guideId).header("Authorization", bearer("admin-token")), patchBody, 200);
         performJson(patch("/api/v1/guides/admin/articles/" + guideId).header("Authorization", bearer("admin-token")), Map.of("title", "Changed", "reason", "update", "idempotencyKey", "patch-flow"), 409, 43914);
 
-        performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/submit-review").header("Authorization", bearer("admin-token")), reason("submit"), 200);
-        performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/submit-review").header("Authorization", bearer("admin-token")), reason("submit"), 200);
+        // ADMIN 创建即 APPROVED（免审）：submit-review 对该状态是冲突，approve 是幂等重放，publish 直接上线。
+        performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/submit-review").header("Authorization", bearer("admin-token")), reason("submit"), 409, 43910);
         performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/approve").header("Authorization", bearer("helper-token")), review("ok"), 200);
         performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/publish").header("Authorization", bearer("helper-token")), reason("publish"), 403, 42001);
         performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/publish").header("Authorization", bearer("admin-token")), reason("publish"), 200);
+        // 审核段只服务投稿：用户投稿仍走 DRAFT → submit-review → approve → publish，提交幂等。
+        JsonNode userDraft = performJson(post("/api/v1/guides/me/articles").header("Authorization", bearer("helper-token")),
+                validGuide("helper-flow", "helper-flow"), 201);
+        String helperGuideId = userDraft.at("/data/guideId").asText();
+        assertThat(userDraft.at("/data/status").asText()).isEqualTo("DRAFT");
+        performJson(patch("/api/v1/guides/me/articles/" + helperGuideId + "/submit-review").header("Authorization", bearer("helper-token")), reason("submit"), 200);
+        // 投稿路径的 submit-review 不幂等：已 PENDING_REVIEW 再提交回 409
+        performJson(patch("/api/v1/guides/me/articles/" + helperGuideId + "/submit-review").header("Authorization", bearer("helper-token")), reason("submit"), 409, 43910);
+        performJson(patch("/api/v1/guides/admin/articles/" + helperGuideId + "/approve").header("Authorization", bearer("helper-token")), review("ok"), 200);
+        performJson(patch("/api/v1/guides/admin/articles/" + helperGuideId + "/publish").header("Authorization", bearer("admin-token")), reason("publish"), 200);
         performJson(get("/api/v1/guides/articles/" + guideId), 200);
         performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/archive").header("Authorization", bearer("admin-token")), reason("bad archive"), 409, 43910);
         performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/delete").header("Authorization", bearer("admin-token")), reason("bad delete"), 409, 43910);
@@ -555,32 +565,32 @@ class GuideApiContractTest {
     }
 
     @Test
-    @DisplayName("指南状态机：未提交不能过审、已通过不能再审、已发布不能再走提交")
+    @DisplayName("指南状态机：管理后台创建即 APPROVED、未提交不能过审、已发布不能再走提交")
     void articleStateMachineRejectsIllegalTransitions() throws Exception {
+        // 投稿路径仍是 DRAFT，未提交不能过审（非法跃迁）。
+        JsonNode draftArticle = performJson(post("/api/v1/guides/me/articles")
+                .header("Authorization", bearer("user-token")), validGuide("sm-draft", "sm-draft-create"), 201);
+        String draftGuideId = draftArticle.at("/data/guideId").asText();
+        assertThat(draftArticle.at("/data/status").asText()).isEqualTo("DRAFT");
+        JsonNode earlyApprove = performJson(patch("/api/v1/guides/admin/articles/" + draftGuideId + "/approve")
+                .header("Authorization", bearer("admin-token")), review("sm-guide-early"), 409);
+        assertThat(earlyApprove.at("/code").asInt()).isEqualTo(43910);
+
+        // 管理后台创建即 APPROVED（免审）：直接发布，已 APPROVED 再 approve 是幂等重放。
         JsonNode created = performJson(post("/api/v1/guides/admin/articles")
                 .header("Authorization", bearer("admin-token")), validGuide("sm-guide", "sm-guide-create"), 201);
         String guideId = created.at("/data/guideId").asText();
         assertThat(guideId).isNotBlank();
-        assertThat(created.at("/data/status").asText()).isEqualTo("DRAFT");
+        assertThat(created.at("/data/status").asText()).isEqualTo("APPROVED");
 
-        // 草稿直接过审属于非法跃迁
-        JsonNode earlyApprove = performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/approve")
-                .header("Authorization", bearer("admin-token")), review("sm-guide-early"), 409);
-        assertThat(earlyApprove.at("/code").asInt()).isEqualTo(43910);
-
-        JsonNode submitted = performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/submit-review")
-                .header("Authorization", bearer("admin-token")),
-                Map.<String, Object>of("reason", "状态机提交审核"), 200);
-        assertThat(submitted.at("/data/status").asText()).isEqualTo("PENDING_REVIEW");
-
-        JsonNode approved = performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/approve")
-                .header("Authorization", bearer("admin-token")), review("sm-guide-approve"), 200);
-        assertThat(approved.at("/data/status").asText()).isEqualTo("APPROVED");
-
-        // 已 APPROVED 再 approve 是幂等重放（200），不是状态冲突
         JsonNode reapprove = performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/approve")
                 .header("Authorization", bearer("admin-token")), review("sm-guide-reapprove"), 200);
         assertThat(reapprove.at("/data/status").asText()).isEqualTo("APPROVED");
+
+        JsonNode submitted = performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/submit-review")
+                .header("Authorization", bearer("admin-token")),
+                Map.<String, Object>of("reason", "已通过再提交"), 409);
+        assertThat(submitted.at("/code").asInt()).isEqualTo(43910);
 
         JsonNode published = performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/publish")
                 .header("Authorization", bearer("admin-token")), Map.<String, Object>of("reason", "状态机发布"), 200);
@@ -590,6 +600,40 @@ class GuideApiContractTest {
                 .header("Authorization", bearer("admin-token")),
                 Map.<String, Object>of("reason", "已发布再提交"), 409);
         assertThat(resubmit.at("/code").asInt()).isEqualTo(43910);
+    }
+
+    @Test
+    @DisplayName("GUIDE-NOWINDOW 不填可见期建的指南发布后公开详情仍可读（不因 null 可见期 500）")
+    void guideWithoutVisibilityWindowPublishesAndReadsPublicly() throws Exception {
+        Map<String, Object> body = validGuide("no-window", "no-window-create");
+        body.remove("visibleFrom");
+        body.remove("visibleUntil");
+        JsonNode created = performJson(post("/api/v1/guides/admin/articles")
+                .header("Authorization", bearer("admin-token")), body, 201);
+        String guideId = created.at("/data/guideId").asText();
+        performJson(patch("/api/v1/guides/admin/articles/" + guideId + "/publish")
+                .header("Authorization", bearer("admin-token")), reason("publish no window"), 200);
+        JsonNode detail = performJson(get("/api/v1/guides/articles/" + guideId), 200);
+        assertThat(detail.at("/data/guideId").asText()).isEqualTo(guideId);
+    }
+
+    @Test
+    @DisplayName("管理员免审建的 APPROVED 未发布稿可直接归档、删除，不用先绕发布")
+    void adminApprovedUnpublishedGuideCanBeArchivedAndDeleted() throws Exception {
+        JsonNode created = performJson(post("/api/v1/guides/admin/articles")
+                .header("Authorization", bearer("admin-token")), validGuide("sm-archive", "sm-archive-create"), 201);
+        String archiveId = created.at("/data/guideId").asText();
+        assertThat(created.at("/data/status").asText()).isEqualTo("APPROVED");
+        JsonNode archived = performJson(patch("/api/v1/guides/admin/articles/" + archiveId + "/archive")
+                .header("Authorization", bearer("admin-token")), reason("archive approved-unpublished"), 200);
+        assertThat(archived.at("/data/status").asText()).isEqualTo("ARCHIVED");
+
+        JsonNode created2 = performJson(post("/api/v1/guides/admin/articles")
+                .header("Authorization", bearer("admin-token")), validGuide("sm-delete", "sm-delete-create"), 201);
+        String deleteId = created2.at("/data/guideId").asText();
+        JsonNode deleted = performJson(patch("/api/v1/guides/admin/articles/" + deleteId + "/delete")
+                .header("Authorization", bearer("admin-token")), reason("delete approved-unpublished"), 200);
+        assertThat(deleted.at("/data/status").asText()).isEqualTo("DELETED");
     }
 
     private JsonNode performJson(MockHttpServletRequestBuilder builder, int status) throws Exception {

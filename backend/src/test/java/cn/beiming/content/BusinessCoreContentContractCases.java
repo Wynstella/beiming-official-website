@@ -232,7 +232,8 @@ abstract class BusinessCoreContentContractCases {
 
         JsonNode created = performJson(post("/api/v1/content/admin/items")
                 .header("Authorization", bearer("admin-token")), validContentBody("created-article"), 201);
-        assertThat(created.at("/data/status").asText()).isEqualTo("DRAFT");
+        // ADMIN 创建即 APPROVED（免审），不再落 DRAFT 等审核
+        assertThat(created.at("/data/status").asText()).isEqualTo("APPROVED");
         assertThat(store.auditActions()).contains("CONTENT_ITEM_CREATED");
 
         performJson(post("/api/v1/content/admin/items").header("Authorization", bearer("admin-token")), validContentBody("guide-article"), 409, 43411);
@@ -384,6 +385,25 @@ abstract class BusinessCoreContentContractCases {
     }
 
     @Test
+    @DisplayName("CONTENT-FREE 管理员免审建的 APPROVED 未发布稿可归档；存量 DRAFT 可一步发布")
+    void approvedUnpublishedCanBeArchivedAndDraftCanPublishDirectly() throws Exception {
+        JsonNode created = performJson(post("/api/v1/content/admin/items")
+                .header("Authorization", bearer("admin-token")), validContentBody("free-created"), 201);
+        assertThat(created.at("/data/status").asText()).isEqualTo("APPROVED");
+        String createdId = created.at("/data/contentId").asText();
+        performJson(patch("/api/v1/content/admin/items/" + createdId + "/archive")
+                .header("Authorization", bearer("admin-token")), mapOf("reason", "archive approved unpublished"), 200);
+        assertThat(store.itemStatus(createdId)).isEqualTo("ARCHIVED");
+
+        // 存量草稿（seed draft-only）不补审核，直接发布：补 publishedAt 且公开可见
+        String draftId = store.contentIdBySlug("draft-only");
+        JsonNode published = performJson(patch("/api/v1/content/admin/items/" + draftId + "/publish")
+                .header("Authorization", bearer("admin-token")), mapOf("reason", "publish legacy draft"), 200);
+        assertThat(published.at("/data/status").asText()).isEqualTo("APPROVED");
+        assertThat(published.at("/data/publishedAt").asText()).isNotBlank();
+    }
+
+    @Test
     @DisplayName("CONTENT-VERSION preserves item history, restores old snapshots as draft, and hides history publicly")
     void contentVersionContract() throws Exception {
         JsonNode created = performJson(post("/api/v1/content/admin/items")
@@ -412,10 +432,7 @@ abstract class BusinessCoreContentContractCases {
         assertThat(patchedVersions.at("/data/items/0/sourceAction").asText()).isEqualTo("UPDATED");
         assertThat(patchedVersions.at("/data/items/0/snapshot/title").asText()).isEqualTo("Updated version title");
 
-        performJson(patch("/api/v1/content/admin/items/" + contentId + "/submit-review")
-                .header("Authorization", bearer("admin-token")), mapOf("reason", "submit version"), 200);
-        performJson(patch("/api/v1/content/admin/items/" + contentId + "/approve")
-                .header("Authorization", bearer("admin-token")), mapOf("reviewOpinion", "ok", "reason", "approve version"), 200);
+        // ADMIN 创建即 APPROVED（免审），不再绕 submit-review + approve，直接发布。
         performJson(patch("/api/v1/content/admin/items/" + contentId + "/publish")
                 .header("Authorization", bearer("admin-token")), mapOf("reason", "publish version"), 200);
         JsonNode publishedVersions = performJson(get("/api/v1/content/admin/items/" + contentId + "/versions")

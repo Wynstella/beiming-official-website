@@ -87,7 +87,7 @@ class ResourcePostgreSqlPersistenceIntegrationTest {
 
         try (Connection connection = openConnection()) {
             assertSingleValue(connection, "SELECT slug FROM resource_items WHERE resource_id = ?", resourceId, slug);
-            assertSingleValue(connection, "SELECT status FROM resource_items WHERE resource_id = ?", resourceId, "DRAFT");
+            assertSingleValue(connection, "SELECT status FROM resource_items WHERE resource_id = ?", resourceId, "APPROVED");
             assertSingleValue(connection, "SELECT COUNT(*) FROM app_audit_logs WHERE request_id = ? AND action = 'RESOURCE_CREATED' AND target_id = ?", requestId, resourceId, 1L);
             assertSingleValue(connection, "SELECT COUNT(*) FROM app_idempotency_records WHERE actor_user_id = 'admin' AND scope = 'resource.item.create' AND idempotency_key = ?", idempotencyKey, 1L);
             assertSingleValue(connection, "SELECT response_code FROM app_request_logs WHERE request_id = ? AND path = '/api/v1/resources/admin/items'", requestId, 201);
@@ -124,11 +124,6 @@ class ResourcePostgreSqlPersistenceIntegrationTest {
                 "summary", "PostgreSQL patched summary",
                 "reason", "patch resource"
         ), 200);
-        exchange(HttpMethod.PATCH, "/api/v1/resources/admin/items/" + resourceId + "/submit-review", "admin-token", requestId("item-submit"), Map.of("reason", "submit resource"), 200);
-        exchange(HttpMethod.PATCH, "/api/v1/resources/admin/items/" + resourceId + "/approve", "admin-token", requestId("item-approve"), Map.of(
-                "reviewOpinion", "approved",
-                "reason", "approve resource"
-        ), 200);
         exchange(HttpMethod.PATCH, "/api/v1/resources/admin/items/" + resourceId + "/publish", "admin-token", requestId("item-publish-failed"), Map.of("reason", "publish without version"), 409);
         exchange(HttpMethod.POST, "/api/v1/resources/admin/items/" + resourceId + "/versions", "admin-token", requestId("item-version-create"), versionBody("pg-lifecycle-version", "idem-version-" + slug), 201);
         exchange(HttpMethod.PATCH, "/api/v1/resources/admin/items/" + resourceId + "/publish", "admin-token", requestId("item-publish"), Map.of("reason", "publish resource"), 200);
@@ -138,8 +133,8 @@ class ResourcePostgreSqlPersistenceIntegrationTest {
         try (Connection connection = openConnection()) {
             assertSingleValue(connection, "SELECT status FROM resource_items WHERE resource_id = ?", resourceId, "ARCHIVED");
             assertSingleValue(connection, "SELECT summary FROM resource_items WHERE resource_id = ?", resourceId, "PostgreSQL patched summary");
-            assertSingleValue(connection, "SELECT COUNT(*) FROM app_audit_logs WHERE target_id = ? AND request_id LIKE ? AND action IN ('RESOURCE_UPDATED', 'RESOURCE_SUBMIT_REVIEW', 'RESOURCE_APPROVE', 'RESOURCE_VERSION_CREATED', 'RESOURCE_PUBLISH', 'RESOURCE_OFFLINE', 'RESOURCE_ARCHIVE')", resourceId, "req-" + FLOW_ID + "-item-%", 7L);
-            assertSingleValue(connection, "SELECT COUNT(*) FROM app_request_logs WHERE request_id LIKE ? AND path LIKE '/api/v1/resources/admin/items/%' AND response_code IN (200, 201)", "req-" + FLOW_ID + "-item-%", 7L);
+            assertSingleValue(connection, "SELECT COUNT(*) FROM app_audit_logs WHERE target_id = ? AND request_id LIKE ? AND action IN ('RESOURCE_UPDATED', 'RESOURCE_VERSION_CREATED', 'RESOURCE_PUBLISH', 'RESOURCE_OFFLINE', 'RESOURCE_ARCHIVE')", resourceId, "req-" + FLOW_ID + "-item-%", 5L);
+            assertSingleValue(connection, "SELECT COUNT(*) FROM app_request_logs WHERE request_id LIKE ? AND path LIKE '/api/v1/resources/admin/items/%' AND response_code IN (200, 201)", "req-" + FLOW_ID + "-item-%", 5L);
         }
         System.out.println("SQL evidence: PostgreSQL resource patch/state transitions/version create wrote item/version/audit/request rows.");
     }

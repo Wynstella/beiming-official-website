@@ -494,6 +494,48 @@ class MaterialApiContractTest {
         assertThat(source).contains("synchronized");
     }
 
+    @Test
+    @DisplayName("MAT-DIRECT 管理后台免审直发：ADMIN 投递直接 APPROVED 且公开可见，HELPER 仍走 DRAFT 审核")
+    void adminSubmissionSkipsReviewAndIsImmediatelyPublic() throws Exception {
+        // ADMIN 自己上传一个素材附件（asset 必须归自己）
+        JsonNode session = performJson(post("/api/v1/materials/me/upload-sessions")
+                .header("Authorization", bearer("admin-token")), validUploadSession("admin-shot.png", "admin-direct-session"), 201);
+        JsonNode uploaded = performJson(patch("/api/v1/materials/me/upload-sessions/" + session.at("/data/uploadSessionId").asText() + "/complete")
+                .header("Authorization", bearer("admin-token")),
+                completeBody(session.at("/data/uploadTicket").asText(), "admin-shot.png", "admin-direct-complete"), 200);
+        String adminAssetId = uploaded.at("/data/items/0/assetId").asText();
+
+        Map<String, Object> adminBody = with(validSubmission("admin-direct", "admin-direct-1"), "assetIds", List.of(adminAssetId));
+        adminBody.put("coverAssetId", adminAssetId);
+        JsonNode created = performJson(post("/api/v1/materials/me/submissions")
+                .header("Authorization", bearer("admin-token")), adminBody, 201);
+        assertThat(created.at("/data/status").asText()).isEqualTo("APPROVED");
+        assertThat(created.at("/data/publishedAt").asText()).isNotBlank();
+        String materialId = created.at("/data/materialId").asText();
+        // 免审直发 = 当场公开
+        performJson(get("/api/v1/materials/" + materialId), 200);
+
+        // 管理员直发仍不能绕过 license 与附件 SAFE
+        Map<String, Object> badLicense = with(validSubmission("admin-no-license", "admin-direct-no-license"), "assetIds", List.of(adminAssetId));
+        badLicense.put("coverAssetId", adminAssetId);
+        badLicense.put("license", Map.of("licenseType", "AUTHORIZED_REPOST", "authorConfirmed", true));
+        performJson(post("/api/v1/materials/me/submissions").header("Authorization", bearer("admin-token")), badLicense, 400, 43713);
+
+        // HELPER 投递仍是 DRAFT，等审核（附件必须归自己，所以由 helper 自己上传）
+        JsonNode helperSession = performJson(post("/api/v1/materials/me/upload-sessions")
+                .header("Authorization", bearer("helper-token")), validUploadSession("helper-shot.png", "helper-direct-session"), 201);
+        JsonNode helperUploaded = performJson(patch("/api/v1/materials/me/upload-sessions/" + helperSession.at("/data/uploadSessionId").asText() + "/complete")
+                .header("Authorization", bearer("helper-token")),
+                completeBody(helperSession.at("/data/uploadTicket").asText(), "helper-shot.png", "helper-direct-complete"), 200);
+        String helperAssetId = helperUploaded.at("/data/items/0/assetId").asText();
+        Map<String, Object> helperBody = with(validSubmission("helper-review-required", "helper-review-required"), "assetIds", List.of(helperAssetId));
+        helperBody.put("coverAssetId", helperAssetId);
+        JsonNode helperDraft = performJson(post("/api/v1/materials/me/submissions")
+                .header("Authorization", bearer("helper-token")), helperBody, 201);
+        assertThat(helperDraft.at("/data/status").asText()).isEqualTo("DRAFT");
+        performJson(get("/api/v1/materials/" + helperDraft.at("/data/materialId").asText()), 404, 43700);
+    }
+
     private JsonNode createUserSubmission(String slug, String idempotencyKey) throws Exception {
         return performJson(post("/api/v1/materials/me/submissions").header("Authorization", bearer("member-token")),
                 validSubmission(slug, idempotencyKey), 201);

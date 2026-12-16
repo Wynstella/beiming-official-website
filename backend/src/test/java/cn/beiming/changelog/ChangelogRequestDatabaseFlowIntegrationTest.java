@@ -84,14 +84,14 @@ class ChangelogRequestDatabaseFlowIntegrationTest {
         assertThat(response.statusCode()).isEqualTo(201);
         JsonNode json = objectMapper.readTree(response.body());
         assertThat(json.at("/code").asInt()).isZero();
-        assertThat(json.at("/data/status").asText()).isEqualTo("DRAFT");
+        assertThat(json.at("/data/status").asText()).isEqualTo("APPROVED");
         assertThat(json.at("/data/createdBy").asText()).isEqualTo("admin-user");
         String releaseId = json.at("/data/releaseId").asText();
 
         try (Connection connection = openConnection()) {
             assertSingleValue(connection,
                     "SELECT status FROM changelog_flow_releases WHERE flow_id = ? AND release_id = ? AND action = 'CHANGELOG_RELEASE_CREATED'",
-                    FLOW_ID, releaseId, "DRAFT");
+                    FLOW_ID, releaseId, "APPROVED");
             assertSingleValue(connection,
                     "SELECT created_by FROM changelog_flow_releases WHERE flow_id = ? AND release_id = ? AND action = 'CHANGELOG_RELEASE_CREATED'",
                     FLOW_ID, releaseId, "admin-user");
@@ -108,8 +108,7 @@ class ChangelogRequestDatabaseFlowIntegrationTest {
     @Test
     void publishReleaseRunsThroughBackendAndDatabaseThenReturnsPublishedRelease() throws Exception {
         String releaseId = createRelease("setup-publish");
-        exchangeOk(HttpMethod.POST, "/api/v1/changelog/admin/releases/" + releaseId + "/submit", "helper-token", "req-setup-submit-publish", Map.of("reason", "提交审核", "idempotencyKey", "submit-" + randomKey()));
-        exchangeOk(HttpMethod.PATCH, "/api/v1/changelog/admin/releases/" + releaseId + "/approve", "helper-token", "req-setup-approve-publish", Map.of("reviewComment", "审核通过", "reason", "符合更新日志规则", "idempotencyKey", "approve-" + randomKey()));
+        // ADMIN 创建即 APPROVED（免审），直接发布。
         String requestId = "req-chg-publish-" + FLOW_ID;
 
         TestHttpResponse response = exchange(
@@ -216,8 +215,6 @@ class ChangelogRequestDatabaseFlowIntegrationTest {
 
     private String createApprovedPublishedRelease(String purpose) throws Exception {
         String releaseId = createRelease(purpose);
-        exchangeOk(HttpMethod.POST, "/api/v1/changelog/admin/releases/" + releaseId + "/submit", "helper-token", "req-setup-submit-" + purpose, Map.of("reason", "提交审核", "idempotencyKey", purpose + "-submit-" + randomKey()));
-        exchangeOk(HttpMethod.PATCH, "/api/v1/changelog/admin/releases/" + releaseId + "/approve", "helper-token", "req-setup-approve-" + purpose, Map.of("reviewComment", "审核通过", "reason", "符合更新日志规则", "idempotencyKey", purpose + "-approve-" + randomKey()));
         exchangeOk(HttpMethod.PATCH, "/api/v1/changelog/admin/releases/" + releaseId + "/publish", "admin-token", "req-setup-publish-" + purpose, Map.of("reason", "发布更新日志", "idempotencyKey", purpose + "-publish-" + randomKey()));
         return releaseId;
     }

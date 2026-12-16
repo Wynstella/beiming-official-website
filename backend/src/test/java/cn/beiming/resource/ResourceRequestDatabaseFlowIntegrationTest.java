@@ -81,7 +81,7 @@ class ResourceRequestDatabaseFlowIntegrationTest {
         JsonNode json = objectMapper.readTree(response.body());
         assertThat(json.at("/code").asInt()).isZero();
         assertThat(json.at("/data/slug").asText()).isEqualTo(slug);
-        assertThat(json.at("/data/status").asText()).isEqualTo("DRAFT");
+        assertThat(json.at("/data/status").asText()).isEqualTo("APPROVED");
         String resourceId = json.at("/data/resourceId").asText();
 
         try (Connection connection = openConnection()) {
@@ -90,7 +90,7 @@ class ResourceRequestDatabaseFlowIntegrationTest {
                     FLOW_ID, resourceId, slug);
             assertSingleValue(connection,
                     "SELECT status FROM resource_flow_resources WHERE flow_id = ? AND resource_id = ? AND action = 'RESOURCE_CREATED'",
-                    FLOW_ID, resourceId, "DRAFT");
+                    FLOW_ID, resourceId, "APPROVED");
             assertSingleValue(connection,
                     "SELECT COUNT(*) FROM resource_flow_audits WHERE flow_id = ? AND request_id = ? AND action = 'RESOURCE_CREATED'",
                     FLOW_ID, requestId, 1L);

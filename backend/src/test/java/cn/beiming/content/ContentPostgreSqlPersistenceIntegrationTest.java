@@ -99,7 +99,7 @@ class ContentPostgreSqlPersistenceIntegrationTest {
 
         try (Connection connection = openConnection()) {
             assertSingleValue(connection, "SELECT slug FROM content_items WHERE content_id = ?", contentId, slug);
-            assertSingleValue(connection, "SELECT status FROM content_items WHERE content_id = ?", contentId, "DRAFT");
+            assertSingleValue(connection, "SELECT status FROM content_items WHERE content_id = ?", contentId, "APPROVED");
             assertSingleValue(connection, "SELECT COUNT(*) FROM content_item_versions WHERE content_id = ? AND source_action = 'CREATED'", contentId, 1L);
             assertSingleValue(connection, "SELECT COUNT(*) FROM content_item_tags WHERE content_id = ?", contentId, 1L);
             assertSingleValue(connection, "SELECT COUNT(*) FROM app_audit_logs WHERE request_id = ? AND action = 'CONTENT_ITEM_CREATED' AND target_id = ?", requestId, contentId, 1L);

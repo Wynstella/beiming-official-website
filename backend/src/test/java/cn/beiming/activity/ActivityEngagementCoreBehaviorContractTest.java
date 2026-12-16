@@ -92,7 +92,8 @@ class ActivityEngagementCoreBehaviorContractTest {
 
         JsonNode created = performJson(post("/api/v1/activity/admin/events").header("Authorization", bearer("admin-token")),
                 with(eventBody("trusted-event-1"), "status", "RESULT_PUBLISHED"), 201);
-        assertThat(created.at("/data/status").asText()).isEqualTo("DRAFT");
+        // ADMIN 创建即 APPROVED（免审），不再落 DRAFT 等审核
+        assertThat(created.at("/data/status").asText()).isEqualTo("APPROVED");
         assertThat(created.at("/data/createdBy").asText()).isEqualTo("admin-user");
         assertThat(created.at("/data/confirmedCount").asInt()).isZero();
         assertNoSecrets(created);
@@ -192,14 +193,17 @@ class ActivityEngagementCoreBehaviorContractTest {
     void publicDetailSeparatesMissingFromNotPublished() throws Exception {
         performJson(get("/api/v1/activity/events/act-does-not-exist"), 404, 49600);
 
-        JsonNode created = performJson(post("/api/v1/activity/admin/events").header("Authorization", bearer("admin-token")),
+        JsonNode created = performJson(post("/api/v1/activity/admin/events").header("Authorization", bearer("helper-token")),
                 eventBody("detail-49623-1"), 201);
         String activityId = created.at("/data/activityId").asText();
-        // 新建出来是 DRAFT，活动确实存在、只是没公开：必须是 49623，不能报成「不存在」
+        // HELPER 投稿新建出来是 DRAFT，活动确实存在、只是没公开：必须是 49623，不能报成「不存在」
         performJson(get("/api/v1/activity/events/" + activityId), 404, 49623);
 
-        performJson(post("/api/v1/activity/admin/events/" + activityId + "/submit").header("Authorization", bearer("admin-token")),
+        performJson(post("/api/v1/activity/admin/events/" + activityId + "/submit").header("Authorization", bearer("helper-token")),
                 Map.of("reason", "提交审核", "idempotencyKey", "detail-49623-submit"), 200);
+        // HELPER 不能审自己投的稿
+        performJson(patch("/api/v1/activity/admin/events/" + activityId + "/approve").header("Authorization", bearer("helper-token")),
+                reviewBody("detail-49623-self-approve"), 403, 42001);
         performJson(patch("/api/v1/activity/admin/events/" + activityId + "/approve").header("Authorization", bearer("admin-token")),
                 reviewBody("detail-49623-approve"), 200);
         performJson(patch("/api/v1/activity/admin/events/" + activityId + "/publish").header("Authorization", bearer("admin-token")),
@@ -321,7 +325,7 @@ class ActivityEngagementCoreBehaviorContractTest {
     @Test
     @DisplayName("ACT-HARDEN-111..130 replay backend idempotent writes across activity, registration, result, reward, and candidates")
     void backendWriteEndpointsReplayIdempotentResults() throws Exception {
-        JsonNode draft = createEvent("idem-backend-event");
+        JsonNode draft = createEventBy("helper-token", "idem-backend-event");
         String activityId = draft.at("/data/activityId").asText();
 
         Map<String, Object> updateBody = with(eventBody("idem-backend-update"), "title", "更新后的活动标题");
@@ -333,6 +337,7 @@ class ActivityEngagementCoreBehaviorContractTest {
         performJson(patch("/api/v1/activity/admin/events/" + activityId).header("Authorization", bearer("helper-token")),
                 with(updateBody, "title", "同 key 改标题"), 409, 49617);
 
+        // 审核段只服务投稿：HELPER 创建 → 自己提交 → 管理员审批 → 管理员发布。
         Map<String, Object> submitBody = Map.of("reason", "提交审核", "idempotencyKey", "idem-backend-submit");
         performJson(post("/api/v1/activity/admin/events/" + activityId + "/submit").header("Authorization", bearer("helper-token")),
                 submitBody, 200);
@@ -340,9 +345,9 @@ class ActivityEngagementCoreBehaviorContractTest {
                 submitBody, 200);
 
         Map<String, Object> approveBody = reviewBody("idem-backend-approve");
-        performJson(patch("/api/v1/activity/admin/events/" + activityId + "/approve").header("Authorization", bearer("helper-token")),
+        performJson(patch("/api/v1/activity/admin/events/" + activityId + "/approve").header("Authorization", bearer("admin-token")),
                 approveBody, 200);
-        performJson(patch("/api/v1/activity/admin/events/" + activityId + "/approve").header("Authorization", bearer("helper-token")),
+        performJson(patch("/api/v1/activity/admin/events/" + activityId + "/approve").header("Authorization", bearer("admin-token")),
                 approveBody, 200);
 
         Map<String, Object> publishBody = Map.of("reason", "发布活动", "idempotencyKey", "idem-backend-publish");
@@ -419,7 +424,7 @@ class ActivityEngagementCoreBehaviorContractTest {
     @Test
     @DisplayName("ACT-HARDEN-145..164 rollback backend writes when audit persistence fails")
     void auditFailureRollsBackBackendWrites() throws Exception {
-        String activityId = createEvent("audit-rollback-submit").at("/data/activityId").asText();
+        String activityId = createEventBy("helper-token", "audit-rollback-submit").at("/data/activityId").asText();
         performJson(post("/api/v1/activity/admin/events/" + activityId + "/submit")
                         .header("Authorization", bearer("helper-token"))
                         .header("X-Test-Fail-Audit", "true"),
@@ -462,11 +467,11 @@ class ActivityEngagementCoreBehaviorContractTest {
                         .header("X-Test-Content-Mode", "unavailable"),
                 with(eventBody("content-down-event"), "linkedContentId", "content-public-1"), 502, 49440);
 
-        String rollbackActivity = createEvent("rollback-event-1").at("/data/activityId").asText();
+        String rollbackActivity = createEventBy("helper-token", "rollback-event-1").at("/data/activityId").asText();
         performJson(post("/api/v1/activity/admin/events/" + rollbackActivity + "/submit").header("Authorization", bearer("helper-token")),
                 Map.of("reason", "提交审核", "idempotencyKey", "rollback-submit"), 200);
         performJson(patch("/api/v1/activity/admin/events/" + rollbackActivity + "/approve")
-                        .header("Authorization", bearer("helper-token"))
+                        .header("Authorization", bearer("admin-token"))
                         .header("X-Test-Fail-Audit", "true"),
                 reviewBody("rollback-approve"), 500, 54601);
         JsonNode afterAuditFail = performJson(get("/api/v1/activity/admin/events/" + rollbackActivity).header("Authorization", bearer("admin-token")), 200);
@@ -529,7 +534,11 @@ class ActivityEngagementCoreBehaviorContractTest {
     }
 
     private JsonNode createEvent(String idempotencyKey) throws Exception {
-        return performJson(post("/api/v1/activity/admin/events").header("Authorization", bearer("admin-token")), eventBody(idempotencyKey), 201);
+        return createEventBy("admin-token", idempotencyKey);
+    }
+
+    private JsonNode createEventBy(String token, String idempotencyKey) throws Exception {
+        return performJson(post("/api/v1/activity/admin/events").header("Authorization", bearer(token)), eventBody(idempotencyKey), 201);
     }
 
     @Test
@@ -615,11 +624,8 @@ class ActivityEngagementCoreBehaviorContractTest {
     }
 
     private String approveAndPublishEvent(JsonNode event, String idempotencyKey) throws Exception {
+        // ADMIN 创建即 APPROVED（免审），不再绕 submit/approve；发布仍是单独的 publish 一步。
         String activityId = event.at("/data/activityId").asText();
-        performJson(post("/api/v1/activity/admin/events/" + activityId + "/submit").header("Authorization", bearer("helper-token")),
-                Map.of("reason", "提交审核", "idempotencyKey", idempotencyKey + "-submit"), 200);
-        performJson(patch("/api/v1/activity/admin/events/" + activityId + "/approve").header("Authorization", bearer("helper-token")),
-                reviewBody(idempotencyKey + "-approve"), 200);
         performJson(patch("/api/v1/activity/admin/events/" + activityId + "/publish").header("Authorization", bearer("admin-token")),
                 Map.of("reason", "发布活动", "idempotencyKey", idempotencyKey + "-publish"), 200);
         return activityId;

@@ -99,8 +99,7 @@ class ActivityPostgreSqlPersistenceIntegrationTest {
         assertThat(created.at("/code").asInt()).isZero();
         String activityId = created.at("/data/activityId").asText();
 
-        exchange(HttpMethod.POST, "/api/v1/activity/admin/events/" + activityId + "/submit", bearerHeaders("helper-token", requestId("event-submit")), Map.of("reason", "提交审核", "idempotencyKey", "submit-" + randomKey()));
-        exchange(HttpMethod.PATCH, "/api/v1/activity/admin/events/" + activityId + "/approve", bearerHeaders("helper-token", requestId("event-approve")), reviewBody("approve-" + randomKey()));
+        // ADMIN 创建即 APPROVED（免审），直接发布。
         exchange(HttpMethod.PATCH, "/api/v1/activity/admin/events/" + activityId + "/publish", bearerHeaders("admin-token", requestId("event-publish")), Map.of("reason", "发布活动", "idempotencyKey", "publish-" + randomKey()));
 
         try (Connection connection = openConnection()) {
@@ -170,8 +169,6 @@ class ActivityPostgreSqlPersistenceIntegrationTest {
     private String createPublishedActivity(String purpose) throws Exception {
         JsonNode created = exchange(HttpMethod.POST, "/api/v1/activity/admin/events", bearerHeaders("admin-token", requestId("setup-create-" + purpose)), eventBody("event-" + purpose));
         String activityId = created.at("/data/activityId").asText();
-        exchange(HttpMethod.POST, "/api/v1/activity/admin/events/" + activityId + "/submit", bearerHeaders("helper-token", requestId("setup-submit-" + purpose)), Map.of("reason", "提交审核", "idempotencyKey", "submit-" + purpose));
-        exchange(HttpMethod.PATCH, "/api/v1/activity/admin/events/" + activityId + "/approve", bearerHeaders("helper-token", requestId("setup-approve-" + purpose)), reviewBody("approve-" + purpose));
         exchange(HttpMethod.PATCH, "/api/v1/activity/admin/events/" + activityId + "/publish", bearerHeaders("admin-token", requestId("setup-publish-" + purpose)), Map.of("reason", "发布活动", "idempotencyKey", "publish-" + purpose));
         return activityId;
     }

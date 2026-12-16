@@ -34,8 +34,9 @@ class ChangelogEngagementCoreProductionHardeningTest {
 
     @Test
     void testControlHeadersAreIgnoredByDefault() throws Exception {
+        // 审核段只服务投稿：这里换成 HELPER 创建 → 提交 → 管理员审批，顺便验证生产模式忽略测试控制头。
         JsonNode created = performJson(post("/api/v1/changelog/admin/releases")
-                        .header("Authorization", bearer("admin-token"))
+                        .header("Authorization", bearer("helper-token"))
                         .header("X-Test-Fail-Audit", "true")
                         .header("X-Test-Resource-Mode", "unavailable"),
                 releaseBody("prod-changelog-1"), 201);
@@ -45,7 +46,7 @@ class ChangelogEngagementCoreProductionHardeningTest {
                         .header("Authorization", bearer("helper-token")),
                 Map.of("reason", "提交审核", "idempotencyKey", "prod-changelog-submit"), 200);
         JsonNode approved = performJson(patch("/api/v1/changelog/admin/releases/" + releaseId + "/approve")
-                        .header("Authorization", bearer("helper-token"))
+                        .header("Authorization", bearer("admin-token"))
                         .header("X-Test-Notification-Mode", "unavailable")
                         .header("X-Test-Fail-Store", "true"),
                 Map.of("reviewComment", "审核通过", "reason", "生产控制头关闭", "idempotencyKey", "prod-changelog-approve"), 200);

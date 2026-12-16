@@ -89,7 +89,8 @@ class CalendarEngagementCoreBehaviorContractTest {
 
         JsonNode created = performJson(post("/api/v1/calendar/admin/events").header("Authorization", bearer("admin-token")),
                 with(eventBody("trusted-event-1"), "status", "PUBLISHED"), 201);
-        assertThat(created.at("/data/status").asText()).isEqualTo("DRAFT");
+        // ADMIN 创建即 APPROVED（免审），不再落 DRAFT 等审核
+        assertThat(created.at("/data/status").asText()).isEqualTo("APPROVED");
         assertThat(created.at("/data/createdBy").asText()).isEqualTo("admin-user");
         assertThat(created.at("/data/watchCount").asInt()).isZero();
         assertNoSecrets(created);
@@ -154,13 +155,22 @@ class CalendarEngagementCoreBehaviorContractTest {
     @Test
     @DisplayName("CAL-ADMIN enforces status transitions, soft delete confirmation, and public visibility")
     void adminStateMachineAndSoftDelete() throws Exception {
-        JsonNode draft = createEvent("state-machine-1");
+        // 未审核不能发布：用 HELPER 投稿建的 DRAFT 验证（ADMIN 创建的已是 APPROVED，可直接发布）。
+        JsonNode draft = performJson(post("/api/v1/calendar/admin/events").header("Authorization", bearer("helper-token")), eventBody("state-machine-1"), 201);
         String eventId = draft.at("/data/eventId").asText();
 
         performJson(patch("/api/v1/calendar/admin/events/" + eventId + "/publish").header("Authorization", bearer("admin-token")),
                 Map.of("reason", "不能跳过审核", "idempotencyKey", "state-publish-bad"), 409, 49910);
 
-        approveAndPublish(eventId, "state-machine-1");
+        // HELPER 投稿走完整审核段：提交 → 不能自审 → 管理员审批。
+        performJson(post("/api/v1/calendar/admin/events/" + eventId + "/submit").header("Authorization", bearer("helper-token")),
+                Map.of("reason", "提交审核", "idempotencyKey", "state-machine-1-submit"), 200);
+        performJson(patch("/api/v1/calendar/admin/events/" + eventId + "/approve").header("Authorization", bearer("helper-token")),
+                Map.of("reviewComment", "审核通过", "reason", "符合日程规则", "idempotencyKey", "state-machine-1-self-approve"), 403, 42001);
+        performJson(patch("/api/v1/calendar/admin/events/" + eventId + "/approve").header("Authorization", bearer("admin-token")),
+                Map.of("reviewComment", "审核通过", "reason", "符合日程规则", "idempotencyKey", "state-machine-1-approve"), 200);
+        performJson(patch("/api/v1/calendar/admin/events/" + eventId + "/publish").header("Authorization", bearer("admin-token")),
+                Map.of("reason", "发布日程", "idempotencyKey", "state-machine-1-publish"), 200);
         performJson(patch("/api/v1/calendar/admin/events/" + eventId).header("Authorization", bearer("helper-token")),
                 with(eventBody("state-patch-published"), "title", "发布后不能直接修改"), 409, 49910);
 
@@ -175,6 +185,27 @@ class CalendarEngagementCoreBehaviorContractTest {
                 Map.of("reason", "缺少确认", "idempotencyKey", "state-delete-bad"), 400, 40001);
         JsonNode deleted = performJson(patch("/api/v1/calendar/admin/events/" + eventId + "/delete").header("Authorization", bearer("admin-token")),
                 Map.of("reason", "软删除测试", "confirmText", "DELETE_CALENDAR_EVENT", "idempotencyKey", "state-delete"), 200);
+        assertThat(deleted.at("/data/status").asText()).isEqualTo("DELETED");
+    }
+
+    @Test
+    @DisplayName("管理员免审建的 APPROVED 未发布日程可直接归档、删除")
+    void adminApprovedUnpublishedCalendarEventCanBeArchivedAndDeleted() throws Exception {
+        JsonNode created = performJson(post("/api/v1/calendar/admin/events").header("Authorization", bearer("admin-token")),
+                eventBody("approved-archive-create"), 201);
+        String archiveId = created.at("/data/eventId").asText();
+        assertThat(created.at("/data/status").asText()).isEqualTo("APPROVED");
+        JsonNode archived = performJson(patch("/api/v1/calendar/admin/events/" + archiveId + "/archive")
+                .header("Authorization", bearer("admin-token")),
+                Map.of("reason", "未发布直接归档", "idempotencyKey", "approved-archive-run"), 200);
+        assertThat(archived.at("/data/status").asText()).isEqualTo("ARCHIVED");
+
+        JsonNode created2 = performJson(post("/api/v1/calendar/admin/events").header("Authorization", bearer("admin-token")),
+                eventBody("approved-delete-create"), 201);
+        String deleteId = created2.at("/data/eventId").asText();
+        JsonNode deleted = performJson(patch("/api/v1/calendar/admin/events/" + deleteId + "/delete")
+                .header("Authorization", bearer("admin-token")),
+                Map.of("reason", "未发布直接删除", "confirmText", "DELETE_CALENDAR_EVENT", "idempotencyKey", "approved-delete-run"), 200);
         assertThat(deleted.at("/data/status").asText()).isEqualTo("DELETED");
     }
 
@@ -248,10 +279,7 @@ class CalendarEngagementCoreBehaviorContractTest {
     @DisplayName("CAL-PUB and CAL-ME suppress notification failure and backend-only event fields")
     void publicAndMeViewsDoNotExposeBackendOnlyEventFields() throws Exception {
         String eventId = createEvent("public-redaction").at("/data/eventId").asText();
-        performJson(post("/api/v1/calendar/admin/events/" + eventId + "/submit").header("Authorization", bearer("helper-token")),
-                Map.of("reason", "提交审核", "idempotencyKey", "public-redaction-submit"), 200);
-        performJson(patch("/api/v1/calendar/admin/events/" + eventId + "/approve").header("Authorization", bearer("helper-token")),
-                Map.of("reviewComment", "审核通过", "reason", "符合日程规则", "idempotencyKey", "public-redaction-approve"), 200);
+        // ADMIN 创建即 APPROVED（免审），直接发布。
         performJson(patch("/api/v1/calendar/admin/events/" + eventId + "/publish")
                         .header("Authorization", bearer("admin-token"))
                         .header("X-Test-Notification-Mode", "unavailable"),
@@ -289,7 +317,7 @@ class CalendarEngagementCoreBehaviorContractTest {
         JsonNode type = performJson(get("/api/v1/calendar/admin/events").header("Authorization", bearer("admin-token")).param("type", "VOTE_DEADLINE"), 200);
         assertThat(type.toString()).contains(voteId).doesNotContain(maintenanceId);
 
-        JsonNode status = performJson(get("/api/v1/calendar/admin/events").header("Authorization", bearer("admin-token")).param("status", "DRAFT"), 200);
+        JsonNode status = performJson(get("/api/v1/calendar/admin/events").header("Authorization", bearer("admin-token")).param("status", "APPROVED"), 200);
         assertThat(status.toString()).contains(maintenanceId, voteId).doesNotContain(publishedId);
 
         JsonNode visibility = performJson(get("/api/v1/calendar/admin/events").header("Authorization", bearer("admin-token")).param("visibility", "STAFF_ONLY"), 200);
@@ -398,7 +426,7 @@ class CalendarEngagementCoreBehaviorContractTest {
     @Test
     @DisplayName("CAL-AUDIT rolls back backend writes when audit persistence fails")
     void auditFailureRollsBackBackendWrites() throws Exception {
-        String eventId = createEvent("audit-rollback-submit").at("/data/eventId").asText();
+        String eventId = performJson(post("/api/v1/calendar/admin/events").header("Authorization", bearer("helper-token")), eventBody("audit-rollback-submit"), 201).at("/data/eventId").asText();
         performJson(post("/api/v1/calendar/admin/events/" + eventId + "/submit")
                         .header("Authorization", bearer("helper-token"))
                         .header("X-Test-Fail-Audit", "true"),
@@ -481,10 +509,7 @@ class CalendarEngagementCoreBehaviorContractTest {
     }
 
     private String approveAndPublish(String eventId, String idempotencyKey) throws Exception {
-        performJson(post("/api/v1/calendar/admin/events/" + eventId + "/submit").header("Authorization", bearer("helper-token")),
-                Map.of("reason", "提交审核", "idempotencyKey", idempotencyKey + "-submit"), 200);
-        performJson(patch("/api/v1/calendar/admin/events/" + eventId + "/approve").header("Authorization", bearer("helper-token")),
-                Map.of("reviewComment", "审核通过", "internalNote", "private note", "reason", "符合日程规则", "idempotencyKey", idempotencyKey + "-approve"), 200);
+        // ADMIN 创建即 APPROVED（免审），不再绕 submit/approve；发布仍是单独的 publish 一步。
         performJson(patch("/api/v1/calendar/admin/events/" + eventId + "/publish").header("Authorization", bearer("admin-token")),
                 Map.of("reason", "发布日程", "idempotencyKey", idempotencyKey + "-publish"), 200);
         return eventId;

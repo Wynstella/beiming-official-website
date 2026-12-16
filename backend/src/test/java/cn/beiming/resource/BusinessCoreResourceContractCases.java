@@ -232,7 +232,8 @@ abstract class BusinessCoreResourceContractCases {
 
         Map<String, Object> body = validResourceBody("new-pack");
         JsonNode created = performJson(post("/api/v1/resources/admin/items").header("Authorization", bearer("admin-token")), body, 201);
-        assertThat(created.at("/data/status").asText()).isEqualTo("DRAFT");
+        // ADMIN 创建即 APPROVED（免审），不再落 DRAFT 等审核；有可用版本才能 publish
+        assertThat(created.at("/data/status").asText()).isEqualTo("APPROVED");
 
         Map<String, Object> idemBody = validResourceBody("idem-pack");
         JsonNode idem = performJson(post("/api/v1/resources/admin/items").header("Authorization", bearer("admin-token")),

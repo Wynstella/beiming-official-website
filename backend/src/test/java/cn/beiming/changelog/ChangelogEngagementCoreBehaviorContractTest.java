@@ -90,7 +90,8 @@ class ChangelogEngagementCoreBehaviorContractTest {
 
         JsonNode created = performJson(post("/api/v1/changelog/admin/releases").header("Authorization", bearer("admin-token")),
                 with(releaseBody("trusted-release-1"), "status", "PUBLISHED"), 201);
-        assertThat(created.at("/data/status").asText()).isEqualTo("DRAFT");
+        // ADMIN 创建即 APPROVED（免审），不再落 DRAFT 等审核
+        assertThat(created.at("/data/status").asText()).isEqualTo("APPROVED");
         assertThat(created.at("/data/createdBy").asText()).isEqualTo("admin-user");
         assertThat(created.at("/data/bookmarkCount").asInt()).isZero();
         assertNoSecrets(created);
@@ -306,13 +307,22 @@ class ChangelogEngagementCoreBehaviorContractTest {
     @Test
     @DisplayName("CHG-STATE enforces status transitions, soft delete confirmation, and public visibility")
     void adminStateMachineAndSoftDelete() throws Exception {
-        JsonNode draft = createRelease("state-machine-1");
+        // 未审核不能发布：用 HELPER 投稿建的 DRAFT 验证（ADMIN 创建的已是 APPROVED，可直接发布）。
+        JsonNode draft = performJson(post("/api/v1/changelog/admin/releases").header("Authorization", bearer("helper-token")), releaseBody("state-machine-1"), 201);
         String releaseId = draft.at("/data/releaseId").asText();
 
         performJson(patch("/api/v1/changelog/admin/releases/" + releaseId + "/publish").header("Authorization", bearer("admin-token")),
                 Map.of("reason", "不能跳过审核", "idempotencyKey", "state-publish-bad"), 409, 49310);
 
-        approveAndPublish(releaseId, "state-machine-1");
+        // HELPER 投稿走完整审核段：提交 → 不能自审 → 管理员审批 → 管理员发布。
+        performJson(post("/api/v1/changelog/admin/releases/" + releaseId + "/submit").header("Authorization", bearer("helper-token")),
+                Map.of("reason", "提交审核", "idempotencyKey", "state-machine-1-submit"), 200);
+        performJson(patch("/api/v1/changelog/admin/releases/" + releaseId + "/approve").header("Authorization", bearer("helper-token")),
+                Map.of("reviewComment", "审核通过", "reason", "符合更新日志规则", "idempotencyKey", "state-machine-1-self-approve"), 403, 42001);
+        performJson(patch("/api/v1/changelog/admin/releases/" + releaseId + "/approve").header("Authorization", bearer("admin-token")),
+                Map.of("reviewComment", "审核通过", "reason", "符合更新日志规则", "idempotencyKey", "state-machine-1-approve"), 200);
+        performJson(patch("/api/v1/changelog/admin/releases/" + releaseId + "/publish").header("Authorization", bearer("admin-token")),
+                Map.of("reason", "发布更新日志", "idempotencyKey", "state-machine-1-publish"), 200);
         performJson(patch("/api/v1/changelog/admin/releases/" + releaseId).header("Authorization", bearer("helper-token")),
                 with(releaseBody("state-patch-published"), "title", "发布后不能直接修改"), 409, 49310);
 
@@ -327,6 +337,27 @@ class ChangelogEngagementCoreBehaviorContractTest {
                 Map.of("reason", "缺少确认", "idempotencyKey", "state-delete-bad"), 400, 40001);
         JsonNode deleted = performJson(patch("/api/v1/changelog/admin/releases/" + releaseId + "/delete").header("Authorization", bearer("admin-token")),
                 Map.of("reason", "软删除测试", "confirmText", "DELETE_CHANGELOG_RELEASE", "idempotencyKey", "state-delete"), 200);
+        assertThat(deleted.at("/data/status").asText()).isEqualTo("DELETED");
+    }
+
+    @Test
+    @DisplayName("管理员免审建的 APPROVED 未发布版本可直接归档、删除")
+    void adminApprovedUnpublishedReleaseCanBeArchivedAndDeleted() throws Exception {
+        JsonNode created = performJson(post("/api/v1/changelog/admin/releases").header("Authorization", bearer("admin-token")),
+                releaseBody("approved-archive-create"), 201);
+        String archiveId = created.at("/data/releaseId").asText();
+        assertThat(created.at("/data/status").asText()).isEqualTo("APPROVED");
+        JsonNode archived = performJson(patch("/api/v1/changelog/admin/releases/" + archiveId + "/archive")
+                .header("Authorization", bearer("admin-token")),
+                Map.of("reason", "未发布直接归档", "idempotencyKey", "approved-archive-run"), 200);
+        assertThat(archived.at("/data/status").asText()).isEqualTo("ARCHIVED");
+
+        JsonNode created2 = performJson(post("/api/v1/changelog/admin/releases").header("Authorization", bearer("admin-token")),
+                releaseBody("approved-delete-create"), 201);
+        String deleteId = created2.at("/data/releaseId").asText();
+        JsonNode deleted = performJson(patch("/api/v1/changelog/admin/releases/" + deleteId + "/delete")
+                .header("Authorization", bearer("admin-token")),
+                Map.of("reason", "未发布直接删除", "confirmText", "DELETE_CHANGELOG_RELEASE", "idempotencyKey", "approved-delete-run"), 200);
         assertThat(deleted.at("/data/status").asText()).isEqualTo("DELETED");
     }
 
@@ -439,7 +470,9 @@ class ChangelogEngagementCoreBehaviorContractTest {
     @Test
     @DisplayName("CHG-AUDIT rolls back backend writes and bookmark writes when persistence fails")
     void auditFailureRollsBackWrites() throws Exception {
-        String releaseId = createRelease("audit-rollback-submit").at("/data/releaseId").asText();
+        // 审核段只服务投稿：HELPER 创建的 DRAFT 才有 submit 可走。
+        String releaseId = performJson(post("/api/v1/changelog/admin/releases").header("Authorization", bearer("helper-token")),
+                releaseBody("audit-rollback-submit"), 201).at("/data/releaseId").asText();
         performJson(post("/api/v1/changelog/admin/releases/" + releaseId + "/submit")
                         .header("Authorization", bearer("helper-token"))
                         .header("X-Test-Fail-Audit", "true"),
@@ -514,10 +547,7 @@ class ChangelogEngagementCoreBehaviorContractTest {
     }
 
     private String approveAndPublish(String releaseId, String idempotencyKey) throws Exception {
-        performJson(post("/api/v1/changelog/admin/releases/" + releaseId + "/submit").header("Authorization", bearer("helper-token")),
-                Map.of("reason", "提交审核", "idempotencyKey", idempotencyKey + "-submit"), 200);
-        performJson(patch("/api/v1/changelog/admin/releases/" + releaseId + "/approve").header("Authorization", bearer("helper-token")),
-                Map.of("reviewComment", "审核通过", "internalNote", "private note", "reason", "符合更新日志规则", "idempotencyKey", idempotencyKey + "-approve"), 200);
+        // ADMIN 创建即 APPROVED（免审），不再绕 submit/approve；发布仍是单独的 publish 一步。
         performJson(patch("/api/v1/changelog/admin/releases/" + releaseId + "/publish").header("Authorization", bearer("admin-token")),
                 Map.of("reason", "发布更新日志", "idempotencyKey", idempotencyKey + "-publish"), 200);
         return releaseId;

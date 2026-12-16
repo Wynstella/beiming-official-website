@@ -84,14 +84,14 @@ class CalendarRequestDatabaseFlowIntegrationTest {
         assertThat(response.statusCode()).isEqualTo(201);
         JsonNode json = objectMapper.readTree(response.body());
         assertThat(json.at("/code").asInt()).isZero();
-        assertThat(json.at("/data/status").asText()).isEqualTo("DRAFT");
+        assertThat(json.at("/data/status").asText()).isEqualTo("APPROVED");
         assertThat(json.at("/data/createdBy").asText()).isEqualTo("admin-user");
         String eventId = json.at("/data/eventId").asText();
 
         try (Connection connection = openConnection()) {
             assertSingleValue(connection,
                     "SELECT status FROM calendar_flow_events WHERE flow_id = ? AND event_id = ? AND action = 'CALENDAR_EVENT_CREATED'",
-                    FLOW_ID, eventId, "DRAFT");
+                    FLOW_ID, eventId, "APPROVED");
             assertSingleValue(connection,
                     "SELECT source_type FROM calendar_flow_events WHERE flow_id = ? AND event_id = ? AND action = 'CALENDAR_EVENT_CREATED'",
                     FLOW_ID, eventId, "MANUAL");
@@ -208,8 +208,6 @@ class CalendarRequestDatabaseFlowIntegrationTest {
         );
         assertThat(created.statusCode()).isEqualTo(201);
         String eventId = objectMapper.readTree(created.body()).at("/data/eventId").asText();
-        exchangeOk(HttpMethod.POST, "/api/v1/calendar/admin/events/" + eventId + "/submit", "helper-token", "req-setup-submit-" + purpose, Map.of("reason", "提交审核", "idempotencyKey", purpose + "-submit-" + randomKey()));
-        exchangeOk(HttpMethod.PATCH, "/api/v1/calendar/admin/events/" + eventId + "/approve", "helper-token", "req-setup-approve-" + purpose, Map.of("reviewComment", "审核通过", "reason", "符合日程规则", "idempotencyKey", purpose + "-approve-" + randomKey()));
         exchangeOk(HttpMethod.PATCH, "/api/v1/calendar/admin/events/" + eventId + "/publish", "admin-token", "req-setup-publish-" + purpose, Map.of("reason", "发布日程", "idempotencyKey", purpose + "-publish-" + randomKey()));
         return eventId;
     }

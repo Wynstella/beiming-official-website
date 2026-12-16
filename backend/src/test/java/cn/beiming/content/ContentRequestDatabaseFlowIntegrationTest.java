@@ -97,7 +97,7 @@ class ContentRequestDatabaseFlowIntegrationTest {
         JsonNode json = objectMapper.readTree(response.body());
         assertThat(json.at("/code").asInt()).isZero();
         assertThat(json.at("/data/slug").asText()).isEqualTo(slug);
-        assertThat(json.at("/data/status").asText()).isEqualTo("DRAFT");
+        assertThat(json.at("/data/status").asText()).isEqualTo("APPROVED");
         String contentId = json.at("/data/contentId").asText();
 
         try (Connection connection = openConnection()) {
@@ -106,7 +106,7 @@ class ContentRequestDatabaseFlowIntegrationTest {
                     FLOW_ID, contentId, slug);
             assertSingleValue(connection,
                     "SELECT status FROM content_flow_items WHERE flow_id = ? AND content_id = ? AND action = 'CONTENT_ITEM_CREATED'",
-                    FLOW_ID, contentId, "DRAFT");
+                    FLOW_ID, contentId, "APPROVED");
             assertSingleValue(connection,
                     "SELECT COUNT(*) FROM content_flow_audits WHERE flow_id = ? AND request_id = ? AND action = 'CONTENT_ITEM_CREATED'",
                     FLOW_ID, requestId, 1L);

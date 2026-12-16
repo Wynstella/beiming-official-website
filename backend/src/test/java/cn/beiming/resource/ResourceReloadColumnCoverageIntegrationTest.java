@@ -93,10 +93,6 @@ class ResourceReloadColumnCoverageIntegrationTest {
         String resourceId = exchange(HttpMethod.POST, "/api/v1/resources/admin/items", "admin-token",
                 requestId("reload-create"), resourceBody(slug, "idem-" + slug, "2099-01-01T00:00:00Z"), 201)
                 .at("/data/resourceId").asText();
-        exchange(HttpMethod.PATCH, "/api/v1/resources/admin/items/" + resourceId + "/submit-review", "admin-token",
-                requestId("reload-submit"), Map.of("reason", "submit for reload evidence"), 200);
-        exchange(HttpMethod.PATCH, "/api/v1/resources/admin/items/" + resourceId + "/approve", "admin-token",
-                requestId("reload-approve"), Map.of("reviewOpinion", "ok", "reason", "approve for reload evidence"), 200);
         exchange(HttpMethod.POST, "/api/v1/resources/admin/items/" + resourceId + "/versions", "admin-token",
                 requestId("reload-version"), versionBody("reload-version-" + suffix(), "idem-ver-" + suffix()), 201);
         exchange(HttpMethod.PATCH, "/api/v1/resources/admin/items/" + resourceId + "/publish", "admin-token",
@@ -144,10 +140,6 @@ class ResourceReloadColumnCoverageIntegrationTest {
         String resourceId = exchange(HttpMethod.POST, "/api/v1/resources/admin/items", "admin-token",
                 requestId("hidden-create"), resourceBody(slug, "idem-" + slug, "2099-01-01T00:00:00Z"), 201)
                 .at("/data/resourceId").asText();
-        exchange(HttpMethod.PATCH, "/api/v1/resources/admin/items/" + resourceId + "/submit-review", "admin-token",
-                requestId("hidden-submit"), Map.of("reason", "submit"), 200);
-        exchange(HttpMethod.PATCH, "/api/v1/resources/admin/items/" + resourceId + "/approve", "admin-token",
-                requestId("hidden-approve"), Map.of("reviewOpinion", "ok", "reason", "approve"), 200);
         exchange(HttpMethod.POST, "/api/v1/resources/admin/items/" + resourceId + "/versions", "admin-token",
                 requestId("hidden-version"), versionBody("hidden-version-" + suffix(), "idem-hv-" + suffix()), 201);
         exchange(HttpMethod.PATCH, "/api/v1/resources/admin/items/" + resourceId + "/publish", "admin-token",
@@ -169,6 +161,35 @@ class ResourceReloadColumnCoverageIntegrationTest {
                 .as("重启读回后可见窗口仍然生效，资源不得泄漏到公开列表")
                 .doesNotContain(slug);
         System.out.println("SQL evidence: visibility window survived restart, " + slug + " stayed hidden.");
+    }
+
+    /**
+     * 重启（bootstrap 从库读回）后 idSeq 必须接着库里最大的编号往下走。
+     *
+     * <p>原实现 bootstrap 不恢复 idSeq（恒 1000），重启后第一次 createVersion 生成
+     * {@code ver-1001} → 下载入口 {@code entry-ver-1001} 撞 resource_download_entries
+     * 的唯一约束（唯一键在 download_entry_id，不是 version_id），整个请求 500。
+     */
+    @Test
+    void versionSequenceContinuesAfterReloadInsteadOfCollidingWithExistingEntries() throws Exception {
+        String slug = uniqueSlug("pg-reload-seq");
+        String resourceId = exchange(HttpMethod.POST, "/api/v1/resources/admin/items", "admin-token",
+                requestId("seq-create"), resourceBody(slug, "idem-" + slug, "2026-01-01T00:00:00Z"), 201)
+                .at("/data/resourceId").asText();
+        exchange(HttpMethod.POST, "/api/v1/resources/admin/items/" + resourceId + "/versions", "admin-token",
+                requestId("seq-version-1"), versionBody("seq-version-" + suffix(), "idem-seq1-" + suffix()), 201);
+
+        // 模拟进程重启：内存里的序列归回默认 1000（新进程就这样），内存整份从库里读回。
+        // bootstrap 必须把 idSeq 推到库里已有最大编号之后 —— 否则下一个 createVersion
+        // 生成的 ver-1001 会撞已存在的 entry-ver-1001 唯一键。
+        java.lang.reflect.Field seqField = ResourceStore.class.getDeclaredField("idSeq");
+        seqField.setAccessible(true);
+        seqField.setInt(store, 1000);
+        store.bootstrap();
+
+        exchange(HttpMethod.POST, "/api/v1/resources/admin/items/" + resourceId + "/versions", "admin-token",
+                requestId("seq-version-2"), versionBody("seq-version-" + suffix(), "idem-seq2-" + suffix()), 201);
+        System.out.println("SQL evidence: version id sequence continued after reload without download_entry_id collision.");
     }
 
     private List<String> publicSlugs() throws Exception {

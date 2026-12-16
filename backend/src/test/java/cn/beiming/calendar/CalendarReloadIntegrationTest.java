@@ -285,10 +285,7 @@ class CalendarReloadIntegrationTest {
         String eventId = created.at("/data/eventId").asText();
         assertThat(eventId).isNotBlank();
 
-        send(HttpMethod.POST, "/api/v1/calendar/admin/events/" + eventId + "/submit",
-                Map.of("reason", "提交审核", "idempotencyKey", tag + "-submit"), "helper-token", 200);
-        send(HttpMethod.PATCH, "/api/v1/calendar/admin/events/" + eventId + "/approve",
-                Map.of("reviewComment", "通过", "reason", "审核通过", "idempotencyKey", tag + "-approve"), "helper-token", 200);
+        // ADMIN 创建即 APPROVED（免审），直接发布。
         send(HttpMethod.PATCH, "/api/v1/calendar/admin/events/" + eventId + "/publish",
                 Map.of("reason", "发布日程", "idempotencyKey", tag + "-publish"), "admin-token", 200);
 
