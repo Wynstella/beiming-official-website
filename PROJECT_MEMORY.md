@@ -4124,4 +4124,14 @@ if (!applicationId.startsWith("app-")) throw new ExamException(409, 43910, "onbo
 
 **测试口径**
 
-- 后端全量：956 测（含新增 2 条）。
+- 后端全量：**958 tests, 0 failures, BUILD SUCCESS**（含新增 2 条；上一轮 950）。
+
+**真容器验收（18135，重建后端 + `scripts/deploy-frontend.sh` 后）**
+
+- `scratch/verify-community-edited.py`：建草稿 `DRAFT edited=False` → submit `APPROVED edited=False` → admin 置顶 `pinned=True` 后
+  公开 GET `edited=False editedAt=None` → 作者改一次 `edited=True editedAt=2026-12-16T19:43:39Z` → 公开 GET 仍 True → 清理删除 200。
+- `scratch/verify-role-gates.py` 8/8：changelog admin 列表 helper 200 / admin 200 / user 403 / 匿名 401；
+  guide admin 列表 helper 200 但 `POST /guides/admin/articles` helper 403；`POST /content/admin/items` helper 403。
+- 容器库 V53 已应用（`flyway_schema_history` version 53 success=t，`community_posts.edited_at` 列存在）；后端 jar md5 宿主=容器
+  （`99c039cc5dbf9498d55ca3d3850553f6`）；前端容器产物 `index-CVpgF-0q.js` 与宿主一致。
+- 前端全量：106 files / **592 tests** 全绿（含 `ChangelogDetailPage` HELPER 过滤新用例）。
