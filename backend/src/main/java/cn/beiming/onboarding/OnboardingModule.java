@@ -957,7 +957,7 @@ class OnboardingStore {
         String minecraftId = user.minecraftBinding() == null ? null
                 : (user.minecraftBinding().get("minecraftId") == null ? null : String.valueOf(user.minecraftBinding().get("minecraftId")));
         // 真实档案优先（2026-12-16 漏洞 B）：真实会话此前 profileStatus 恒 null，
-        // profileSummary 永远是 null，memberId 也只能拿 "member-" + userId 硬拼。
+        // profileSummary 永远是 null。现在只认真实 member 号，不再拼 "member-" + userId 顶替。
         try {
             cn.beiming.core.MemberStatusLookup lookup = memberStatusLookup.get();
             if (lookup != null) {
@@ -972,7 +972,15 @@ class OnboardingStore {
         }
         if (user.profileStatus() == null || user.profileStatus().startsWith("PROFILE_")) return null;
         if (!"ACTIVE".equals(user.profileStatus()) && !"INACTIVE".equals(user.profileStatus()) && !"REMOVED".equals(user.profileStatus()) && !"SUSPENDED".equals(user.profileStatus())) return null;
-        return mapOf("memberId", "member-" + user.userId(), "status", user.profileStatus(), "displayName", user.displayName(), "minecraftId", minecraftId, "snapshotAt", nowIso());
+        // 走到这里只有两种可能：
+        // ① 桩 token 的切片上下文（profile 模块根本没装配，lookup 拿不到）——测试要看到档案状态，回落到合成号；
+        // ② 真实会话，但 profile lookup 说「没有这个人的档案」——那就是数据不一致，必须返回 null，
+        //    以前这里一样拼 "member-" + userId，等于把不一致伪装成正常档案。
+        if (memberStatusLookup == null || memberStatusLookup.get() == null) {
+            return mapOf("memberId", "member-" + user.userId(), "status", user.profileStatus(),
+                    "displayName", user.displayName(), "minecraftId", minecraftId, "snapshotAt", nowIso());
+        }
+        return null;
     }
 
     private RuleSummary ruleForRead(AuthContext user, HttpServletRequest request, List<String> degradeReasons) {

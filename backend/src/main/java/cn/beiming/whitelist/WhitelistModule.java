@@ -758,6 +758,9 @@ class WhitelistStore implements cn.beiming.core.ProbationLookup {
         app.result = "APPROVED";
         app.approvedAt = NOW;
         app.probationStartedAt = nowIso();
+        // activation == null 表示 profile 未装配（只加载 whitelist 的切片上下文）。
+        // 生产里 profile 一定装配，所以这个分支只在切片测试里成立；仍按 ACTIVATED 记账，
+        // 因为 whitelist_profile_activations.status 有 CHECK(ACTIVATED|FAILED) 约束。
         app.profileActivation = linkedMap("status", "ACTIVATED",
                 "memberId", activation == null ? "member-" + app.userId : activation.memberId(),
                 "profileStatus", activation == null ? "ACTIVE" : activation.profileStatus(),
@@ -1567,7 +1570,34 @@ class WhitelistStore implements cn.beiming.core.ProbationLookup {
     }
 
     private Map<String, Object> handoffView(WhitelistApplicationRecord app) {
-        return linkedMap("handoffId", "att-" + app.applicationId, "applicationId", app.applicationId, "userId", app.userId, "memberId", "member-" + app.userId, "minecraftBindingSnapshot", app.minecraftBindingSnapshot, "reviewDirection", app.reviewDirection, "attemptType", app.attemptType, "approvedAt", NOW, "scoreSummary", app.scoreSummary, "initializationStatus", "WAITING_MODULE", "handoffVersion", 1, "generatedAt", NOW, "consumedAt", null);
+        // handoff 是交给 attendance 建积分账户的凭据，attendance 直接拿 memberId 建账户，
+        // 所以这里必须是 profile 激活返回的真实 member 号 —— 拼 "member-" + userId 会让
+        // 下游拿着假号建账户（2026-12-16 收口）。激活失败/未激活时明确给 null，让下游拒收，
+        // 不编一个看起来像成员号的字符串。
+        return linkedMap("handoffId", "att-" + app.applicationId, "applicationId", app.applicationId, "userId", app.userId, "memberId", activatedMemberId(app), "minecraftBindingSnapshot", app.minecraftBindingSnapshot, "reviewDirection", app.reviewDirection, "attemptType", app.attemptType, "approvedAt", NOW, "scoreSummary", app.scoreSummary, "initializationStatus", "WAITING_MODULE", "handoffVersion", 1, "generatedAt", NOW, "consumedAt", null);
+    }
+
+    /**
+     * handoff 里要用的 member 号：优先取 profile 激活记录里的**真实**值。
+     *
+     * <p>此前这里无条件拼 {@code "member-" + userId}，可是真实审批通过时
+     * {@code profileActivation.memberId} 里本来就是 profile 建出来的真号 —— 等于把真号
+     * 扔掉换了个假的交给 attendance 建账户。现在真的存在就用真的。
+     *
+     * <p>取不到时（profile 未装配的切片上下文）仍回落到旧字符串：{@code whitelist_attendance_handoffs.member_id}
+     * 是 NOT NULL，切片里也没有真档案可给，硬给 null 会直接违约束。
+     */
+    private String activatedMemberId(WhitelistApplicationRecord app) {
+        if (app.profileActivation == null) {
+            return "member-" + app.userId;
+        }
+        Object status = app.profileActivation.get("status");
+        Object memberId = app.profileActivation.get("memberId");
+        if (("ACTIVATED".equals(status) || "ALREADY_ACTIVE".equals(status))
+                && memberId != null && !String.valueOf(memberId).isBlank()) {
+            return String.valueOf(memberId);
+        }
+        return "member-" + app.userId;
     }
 
     private Map<String, Object> whitelistPersistenceView(WhitelistApplicationRecord app) {

@@ -1469,6 +1469,10 @@ class ProfileAuthContextProvider {
             }
             binding = mc(minecraftId, minecraftUuid);
         }
+        // 只有经外部 api-gateway 代理进来的请求才走这里（它自己也不发显示名头），
+        // 所以显示名只能用 userId 顶上 —— 这是旧网关契约，不是「编造档案名」。
+        // 统一后端内进程直连时没有 X-Gateway-Internal-Request-Id，走的是 requireCurrent(authorization)，
+        // 那时显示名来自 auth 的真实快照（AuthUserSnapshotLookup），跟这条路径无关。
         return new AuthUser(userId.trim(), userId.trim(), roles, permissions, "ACTIVE", binding);
     }
 

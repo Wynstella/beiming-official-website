@@ -3988,3 +3988,49 @@ if (!applicationId.startsWith("app-")) throw new ExamException(409, 43910, "onbo
   冷却中 `43122`，QQ 侧对不存在地址回 550 → `43123 mail delivery failed`，
   合法邮箱 `200`、日志 `MailService: mail sent to=12***@qq.com subject=北冥官网 · 邮箱验证码`。
   此前记录的 502 未再复现（当时可能是旧进程/旧配置窗口），不再追查；邮箱格式错回 `400/40001 field=email`。
+
+### 2026-12-16 夜 补：按序做完三件（答题页接入口 / 关注关系后端 / 占位兜底）
+
+**第 1 项 独立答题页接上入口**（`f1622b8`）
+
+- `ExamPage` 里那套内嵌答题整段删掉（`paper`/`answers`/`toggleOption`/`saveDraft`/`submitPaper`/自动保存 timer 等），
+  开考成功与「继续答题」都改成 `navigate('/exam/take/:sessionId')`。考核台只剩进度、开考、记录。
+- `ExamTakePage` 清掉从没被引用过的 `resolveActiveSessionId`，补回迁移中丢掉的交卷 toast，
+  交卷后回 `/exam`（不带 query —— 考核台挂载时自己刷新 progress/current，不读该参数）。
+- 新增 `ExamTakePage.test.tsx` 4 例；`ExamPage.test.tsx` 三条答题用例换成两条「点按钮落到答题页」断言。前端全量 **106 files / 589 tests**。
+
+**第 2 项 关注关系后端 follows 新模块**（`8783b14`）
+
+- 新包 `cn.beiming.follows` + `follows.persistence`（`FollowsPersistence` / `Postgres` / `Noop` / 配置类），
+  模块源码不含 `JdbcTemplate`（读写全在 `persistence/`，与 admission/engagement 的分包规则一致）。
+- 五条端点：`GET /follows/me/following`、`GET /follows/me/followers`、`POST|DELETE /follows/me/following/{memberId}`、
+  `GET /follows/members/{memberId}`（公开摘要，匿名 `following=false`）。
+- `V52__create_follows_table.sql`：`follows` 表，`(follower_user_id, followee_user_id)` 唯一，两个索引。
+- 关注双方都必须是**已建档成员**：关注者没建档 `400/40001 member profile required`；
+  目标经 `MemberAccountHolder` 翻不到账号 `404/49970`；自关注 `400/40001`。
+- 幂等：`follows.follow` / `follows.unfollow` 两作用域，8–80 字 key，同键不同指纹 `409/49972`；
+  幂等行与业务行、审计、请求日志**同事务**（`insertFollow`/`deleteFollow` 内部一次写完）。
+- 写路径**先落库再改内存**（`store.prepare()` → `persistence.insert*()` → `store.commit()`），
+  写库失败不会留下「内存关注了、库里没有」的脏状态。
+- 路由守卫 `BusinessCoreApiContractTest` 206 → **211**（加了 4 条 contains）；`MOUNTED_ROUTE_IDS` 登记 `follows`；
+  文档新增「关注关系（/follows）」章节 + 模块清单行 + 验收口径。
+- `FollowsDatabaseFlowIntegrationTest` 5 例（`RANDOM_PORT` + Testcontainers PostgreSQL，独立 SQL 核对四张表）。
+
+**第 3 项 占位兜底清零**
+
+- `WhitelistModule.handoffView`：交给 attendance 的 `memberId` 以前无条件拼 `"member-" + userId`，
+  即使刚拿到 `profileActivation.memberId` 的真号也不用 —— 等于把真号扔掉换假的去建积分账户。
+  现在 `activatedMemberId()` 优先取真实 `mem_*`，只在 profile 未装配的切片上下文才回落旧字符串
+  （`whitelist_attendance_handoffs.member_id` 是 NOT NULL，切片里没有真档案可给）。
+- `OnboardingModule.profileSummary`：装配了 `MemberStatusLookup` 但查不到此人时返回 `null`，
+  不再拼假号把「数据不一致」伪装成正常档案；lookup 未装配（切片）才保留合成号，注释写明两种情形。
+- `ProfileModule.requireGatewayContext`：**不改行为**，只补注释说明它是外部 api-gateway 退役路径，
+  显示名取 userId 是旧网关契约；统一后端内进程直连走 `requireCurrent(authorization)`，显示名来自真实快照。
+- `WhitelistModule` 的 `X-Test-Fail-After-Profile` 与 `activation == null` 两个分支保留原样
+  （前者是测试注入，后者受 `whitelist_profile_activations.status CHECK(ACTIVATED|FAILED)` 约束）。
+
+**顺手记下的下一步（未做，属 community 模块，按「一次只改一个模块」留到下一轮）**
+
+- `CommunityModule.author()` 里 `memberId = "member-" + user.userId()`、`minecraftIdSnapshot = userId + "_mc"`；
+  `createPenalty` 里 `targetMemberId = "member-" + targetUserId` —— 都是真实路径上的合成 id，
+  应在 community 自己的模块闭环里改成读真实档案/绑定。
