@@ -169,7 +169,7 @@ class GuideController {
                                                       @RequestBody Map<String, Object> body,
                                                       HttpServletRequest request) {
         AuthUser actor = auth.requireAny(authorization, "ADMIN", "OWNER");
-        return ResponseEntity.status(HttpStatus.CREATED).body(okData(store.createArticle(actor, body, request)));
+        return ResponseEntity.status(HttpStatus.CREATED).body(okData(store.createArticle(actor, body, request, true)));
     }
 
     // ── 用户投稿：权限只到「建草稿 / 改自己的草稿 / 提交审核」，通过与否仍在 admin 那侧 ──
@@ -963,6 +963,16 @@ class GuideStore {
     }
 
     synchronized Map<String, Object> createArticle(AuthUser actor, Map<String, Object> body, HttpServletRequest request) {
+        return createArticle(actor, body, request, false);
+    }
+
+    /**
+     * 后台创建（{@code skipReview=true}）：调用方限 ADMIN/OWNER，本身握有发布权，
+     * 创建直接跳过审核段落 APPROVED，不再绕一遍 submit-review → approve 自己审自己。
+     * 上线仍是独立的 publish 一步（走既有状态机与审计）。
+     * 用户投稿（{@code /me/articles}）走 false，仍是 DRAFT 等审核。
+     */
+    synchronized Map<String, Object> createArticle(AuthUser actor, Map<String, Object> body, HttpServletRequest request, boolean skipReview) {
         if (request.getHeader("X-Test-Fail-Audit") != null) throw new GuideException(500, 51901, "audit failed");
         checkProfile(request);
         validateGuideBody(body, true);
@@ -974,6 +984,10 @@ class GuideStore {
         if (slugExists(slug)) throw new GuideException(409, 43911, "slug conflict");
         String guideId = nextGuideId(slug);
         GuideArticle guide = articleFromBody(guideId, actor, body);
+        if (skipReview) {
+            guide.status = "APPROVED";
+            guide.reviewOpinion = "后台创建免审：创建者本身具有发布权限。";
+        }
         guides.put(guideId, guide);
         addVersion(guide, "CREATED", actor, requiredString(body, "reason"), null);
         audit(actor, guideId, "GUIDE_CREATED", "SUCCESS", null, adminView(guide), requiredString(body, "reason"));
@@ -1058,11 +1072,12 @@ class GuideStore {
                 guide.current = false;
             }
             case "archive" -> {
-                if (!Set.of("DRAFT", "REJECTED", "NEEDS_CHANGES", "OFFLINE").contains(guide.status)) throw new GuideException(409, 43910, "state conflict");
+                // APPROVED 是管理员免审创建后的初始态，还没上线；不给它归档/删除就等于建了删不掉。
+                if (!Set.of("DRAFT", "REJECTED", "NEEDS_CHANGES", "OFFLINE", "APPROVED").contains(guide.status)) throw new GuideException(409, 43910, "state conflict");
                 guide.status = "ARCHIVED";
             }
             case "delete" -> {
-                if (!Set.of("DRAFT", "REJECTED", "NEEDS_CHANGES", "OFFLINE").contains(guide.status)) throw new GuideException(409, 43910, "state conflict");
+                if (!Set.of("DRAFT", "REJECTED", "NEEDS_CHANGES", "OFFLINE", "APPROVED").contains(guide.status)) throw new GuideException(409, 43910, "state conflict");
                 guide.status = "DELETED";
                 guide.deletedAt = now();
             }
@@ -1646,7 +1661,11 @@ class GuideStore {
         Map<String, Object> category = categories.get(guide.categoryId);
         if (category == null || !bool(category.get("enabled")) || bool(category.get("archived"))) return false;
         Instant now = Instant.parse(now());
-        return !Instant.parse(guide.visibleFrom).isAfter(now) && !Instant.parse(guide.visibleUntil).isBefore(now);
+        // visibleFrom / visibleUntil 是可选字段（新建可不填，表示「立即可见 / 不过期」）。
+        // 原来直接 Instant.parse(null) 抛 NPE → 公开详情 500（2026-12-17 容器验收实测）。
+        if (guide.visibleFrom != null && Instant.parse(guide.visibleFrom).isAfter(now)) return false;
+        if (guide.visibleUntil != null && Instant.parse(guide.visibleUntil).isBefore(now)) return false;
+        return true;
     }
 
     /**

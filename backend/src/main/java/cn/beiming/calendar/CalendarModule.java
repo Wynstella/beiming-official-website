@@ -310,6 +310,12 @@ class CalendarController {
             validateEventBody(body, true, null);
             ensureAuditWritable(request);
             CalendarEventRecord event = store.createEvent(body, actor);
+            if (List.of("ADMIN", "OWNER").contains(actor.role)) {
+                // 后台创建入口 ADMIN/OWNER 就有发布权：跳过审核段直接 APPROVED，发布仍走 publish 一步。
+                event.status = "APPROVED";
+                event.reviewedAt = now();
+                event.reviewedBy = actor.userId;
+            }
             store.audit("CALENDAR_EVENT_CREATED", event.eventId, event.eventId, actor.userId, "SUCCESS");
             Map<String, Object> payload = event.adminView();
             evidenceRecorder.recordEventWrite(request, "CALENDAR_EVENT_CREATED", payload, HttpStatus.CREATED.value());
@@ -420,7 +426,7 @@ class CalendarController {
         return idempotent(request, actor, body, () -> {
             requireReason(body);
             CalendarEventRecord event = store.requireEvent(eventId);
-            if (!List.of("DRAFT", "REJECTED", "NEEDS_CHANGES", "OFFLINE").contains(event.status)) {
+            if (!List.of("DRAFT", "REJECTED", "NEEDS_CHANGES", "OFFLINE", "APPROVED").contains(event.status)) {
                 throw new ApiException(HttpStatus.CONFLICT, 49910, "calendar event state conflict");
             }
             ensureAuditWritable(request);
@@ -572,6 +578,11 @@ class CalendarController {
         return idempotent(request, actor, body, () -> {
             requireReason(body);
             CalendarEventRecord event = store.requireEvent(eventId);
+            // 审核段只服务投稿：HELPER 不能审自己创建的活动。ADMIN/OWNER 创建时已直落 APPROVED，不走审核。
+            if (List.of("APPROVED", "REJECTED", "NEEDS_CHANGES").contains(target)
+                    && "HELPER".equals(actor.role) && Objects.equals(event.createdBy, actor.userId)) {
+                throw new ApiException(HttpStatus.FORBIDDEN, 42001, "role denied");
+            }
             if (!allowed.contains(event.status)) {
                 throw new ApiException(HttpStatus.CONFLICT, 49910, "calendar event state conflict");
             }

@@ -894,6 +894,28 @@ class ResourceStore {
             versions.put(entry.getKey(), entry.getValue());
         }
         downloadRecords.addAll(snapshot.downloadRecords());
+        restoreIdSeq();
+    }
+
+    /**
+     * 重启读回后把 idSeq 推到库里已有编号之后。
+     *
+     * <p>之前 bootstrap 不恢复 idSeq（恒 1000）：进程一重启，第一次 createVersion 生成
+     * {@code ver-1001}，它对应的下载入口 id 是 {@code entry-ver-1001}；
+     * 只要库里已存在这个编号的入口就撞 resource_download_entries 唯一约束 →
+     * 整个建版本请求 500（2026-12-17 容器验收实测，重复重启多轮后必然发生）。
+     */
+    private void restoreIdSeq() {
+        int max = idSeq;
+        for (List<Map<String, Object>> rows : versions.values()) {
+            for (Map<String, Object> version : rows) {
+                String versionId = str(version.get("versionId"));
+                if (versionId != null && versionId.matches("ver-\\d+")) {
+                    max = Math.max(max, Integer.parseInt(versionId.substring(4)));
+                }
+            }
+        }
+        idSeq = max;
     }
 
     void seed() {
@@ -1133,7 +1155,9 @@ class ResourceStore {
         }
         checkProfile(str(body.get("maintainerMemberId")));
         String id = "res-" + slug;
-        Map<String, Object> item = baseResource(id, slug, str(body.get("type")), str(body.get("visibility")), "DRAFT", str(body.get("categoryId")), list(body.get("tags")));
+        // 管理后台创建入口只给 ADMIN/OWNER（控制器已限角色），本身握有发布权，创建不再绕审核段（DRAFT）。
+        // 资源要有可用版本才能上线，所以这里只到 APPROVED，公开仍由 publish 一步完成。
+        Map<String, Object> item = baseResource(id, slug, str(body.get("type")), str(body.get("visibility")), "APPROVED", str(body.get("categoryId")), list(body.get("tags")));
         copyResourceFields(body, item);
         item.put("createdBy", actor.id());
         item.put("updatedBy", actor.id());
@@ -1205,8 +1229,8 @@ class ResourceStore {
                 }
             }
             case "offline" -> next = current.equals("PUBLISHED") || current.equals("OFFLINE") ? "OFFLINE" : null;
-            case "archive" -> next = current.equals("ARCHIVED") || Set.of("DRAFT", "REJECTED", "NEEDS_CHANGES", "OFFLINE").contains(current) ? "ARCHIVED" : null;
-            case "delete" -> next = current.equals("DELETED") || Set.of("DRAFT", "REJECTED", "NEEDS_CHANGES", "OFFLINE").contains(current) ? "DELETED" : null;
+            case "archive" -> next = current.equals("ARCHIVED") || Set.of("DRAFT", "REJECTED", "NEEDS_CHANGES", "OFFLINE", "APPROVED").contains(current) ? "ARCHIVED" : null;
+            case "delete" -> next = current.equals("DELETED") || Set.of("DRAFT", "REJECTED", "NEEDS_CHANGES", "OFFLINE", "APPROVED").contains(current) ? "DELETED" : null;
             default -> next = null;
         }
         if (next == null) {

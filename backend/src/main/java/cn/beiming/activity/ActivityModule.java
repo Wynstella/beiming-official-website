@@ -350,6 +350,11 @@ class ActivityController {
             }
             ensureAuditWritable(request);
             ActivityRecord activity = store.createActivity(body, actor);
+            if (List.of("ADMIN", "OWNER").contains(actor.role)) {
+                // 后台创建入口 ADMIN/OWNER 就有发布权：跳过审核段直接 APPROVED，发布仍走 publish 一步。
+                activity.status = "APPROVED";
+                activity.reviewedAt = now();
+            }
             store.audit("ACTIVITY_CREATED", activity.activityId, activity.activityId, actor.userId, "SUCCESS");
             Map<String, Object> payload = activity.adminView();
             evidenceRecorder.recordEventWrite(request, "ACTIVITY_CREATED", payload, HttpStatus.CREATED.value());
@@ -405,6 +410,7 @@ class ActivityController {
         Actor actor = auth.requireStaff(request);
         return idempotent(request, actor, body, () -> {
             ActivityRecord activity = store.requireActivity(activityId);
+            denySelfReview(actor, activity);
             if (!List.of("PENDING_REVIEW", "NEEDS_CHANGES").contains(activity.status)) {
                 throw new ApiException(HttpStatus.CONFLICT, 49610, "activity state conflict");
             }
@@ -886,10 +892,19 @@ class ActivityController {
         return ok(request, data);
     }
 
+    // 审核段只服务投稿：HELPER 不能审自己创建的活动（否则「提交→自批」等于免审）。
+    // ADMIN/OWNER 有发布权，创建时已直落 APPROVED，不走这条。
+    private void denySelfReview(Actor actor, ActivityRecord activity) {
+        if ("HELPER".equals(actor.role) && Objects.equals(activity.createdBy, actor.userId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, 42001, "role denied");
+        }
+    }
+
     private ResponseEntity<Map<String, Object>> reviewEvent(HttpServletRequest request, String activityId, Map<String, Object> body, String status, String action) {
         Actor actor = auth.requireStaff(request);
         return idempotent(request, actor, body, () -> {
             ActivityRecord activity = store.requireActivity(activityId);
+            denySelfReview(actor, activity);
             if (!"PENDING_REVIEW".equals(activity.status)) {
                 throw new ApiException(HttpStatus.CONFLICT, 49610, "activity state conflict");
             }

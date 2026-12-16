@@ -384,6 +384,12 @@ class ChangelogController {
             validateReleaseBody(request, body, true, null);
             ensureAuditWritable(request);
             ChangelogReleaseRecord release = store.createRelease(body, actor);
+            if (List.of("ADMIN", "OWNER").contains(actor.role)) {
+                // 后台创建入口 ADMIN/OWNER 就有发布权：跳过审核段直接 APPROVED，发布仍走 publish 一步。
+                release.status = "APPROVED";
+                release.reviewedAt = now();
+                release.reviewedBy = actor.userId;
+            }
             store.audit("CHANGELOG_RELEASE_CREATED", release.releaseId, release.releaseId, actor, request, body, "SUCCESS", null, release.status);
             Map<String, Object> payload = release.adminView();
             evidenceRecorder.recordReleaseWrite(request, "CHANGELOG_RELEASE_CREATED", payload, HttpStatus.CREATED.value());
@@ -503,7 +509,7 @@ class ChangelogController {
         return idempotent(request, actor, "archive:" + releaseId, body, () -> {
             requireReason(body);
             ChangelogReleaseRecord release = store.requireRelease(releaseId);
-            if (!List.of("DRAFT", "REJECTED", "NEEDS_CHANGES", "OFFLINE").contains(release.status)) {
+            if (!List.of("DRAFT", "REJECTED", "NEEDS_CHANGES", "OFFLINE", "APPROVED").contains(release.status)) {
                 throw new ChangelogException(HttpStatus.CONFLICT, 49310, "changelog release state conflict");
             }
             ensureAuditWritable(request);
@@ -643,6 +649,11 @@ class ChangelogController {
         return idempotent(request, actor, action + ":" + releaseId, body, () -> {
             requireReason(body);
             ChangelogReleaseRecord release = store.requireRelease(releaseId);
+            // 审核段只服务投稿：HELPER 不能审自己创建的版本。ADMIN/OWNER 创建时已直落 APPROVED，不走审核。
+            if (List.of("APPROVED", "REJECTED", "NEEDS_CHANGES").contains(to)
+                    && "HELPER".equals(actor.role) && Objects.equals(release.createdBy, actor.userId)) {
+                throw new ChangelogException(HttpStatus.FORBIDDEN, 42001, "role denied");
+            }
             if (!from.contains(release.status)) {
                 throw new ChangelogException(HttpStatus.CONFLICT, 49310, "changelog release state conflict");
             }

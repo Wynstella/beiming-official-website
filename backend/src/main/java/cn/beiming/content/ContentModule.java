@@ -1553,7 +1553,10 @@ class ContentStore {
         }
         checkAudit();
         ContentItem item = itemFromBody("content_" + UUID.randomUUID(), actor, body);
-        item.status = "DRAFT";
+        // 管理后台创建入口只给 ADMIN/OWNER（控制器已限角色），本身就有发布权：
+        // 创建直接跳过审核段落 APPROVED，审核（submit-review/approve）只服务投稿。
+        // 公开仍是独立的 publish 一步（写 publishedAt、通知作者），与其它模块口径一致。
+        item.status = "APPROVED";
         item.createdBy = actor.userId;
         item.updatedBy = actor.userId;
         item.memberSnapshot = memberSnapshot(profile, item.type, optionalString(body, "memberId"));
@@ -1696,7 +1699,9 @@ class ContentStore {
     synchronized Map<String, Object> publish(HttpServletRequest request, AuthUser actor, TestNotificationClient notification, String contentId, Map<String, Object> body) {
         ContentItem item = requireItem(contentId);
         requireReason(body);
-        if (!Set.of("APPROVED", "OFFLINE").contains(item.status)) throw new ContentException(43410, HttpStatus.CONFLICT, "content state conflict");
+        // 管理后台只有 ADMIN/OWNER 能走到这里（控制器已限角色），发布权在他们手里：
+        // 草稿/驳回/待修改也能直接发布，不必先绕 submit-review + approve 补一遍审核。
+        if (!Set.of("APPROVED", "OFFLINE", "DRAFT", "REJECTED", "NEEDS_CHANGES").contains(item.status)) throw new ContentException(43410, HttpStatus.CONFLICT, "content state conflict");
         boolean changed = "OFFLINE".equals(item.status) || item.publishedAt == null;
         if (!changed) {
             Map<String, Object> result = adminItemMap(item);
@@ -1809,7 +1814,8 @@ class ContentStore {
             return result;
         }
         if ("APPROVED".equals(item.status) && item.publishedAt != null) throw new ContentException(43410, HttpStatus.CONFLICT, "content state conflict");
-        if (!Set.of("DRAFT", "REJECTED", "NEEDS_CHANGES", "OFFLINE").contains(item.status)) throw new ContentException(43410, HttpStatus.CONFLICT, "content state conflict");
+        // APPROVED 且未发布 = 管理员免审创建后的「已通过·待发布」，还没上线，应允许归档。
+        if (!Set.of("DRAFT", "REJECTED", "NEEDS_CHANGES", "OFFLINE", "APPROVED").contains(item.status)) throw new ContentException(43410, HttpStatus.CONFLICT, "content state conflict");
         checkAudit();
         item.status = "ARCHIVED";
         item.updatedAt = now();

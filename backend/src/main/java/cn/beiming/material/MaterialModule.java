@@ -689,8 +689,18 @@ class MaterialStore {
             if (!"SAFE".equals(asset.get("status"))) throw new MaterialException(409, 43715, "asset unsafe");
         }
         String id = "mat-" + (++idSeq);
-        Map<String, Object> material = baseMaterial(id, str(body.get("slug")), str(body.get("kind")), "DRAFT", str(body.get("visibility")), str(body.get("categoryId")), list(body.get("tags")), assetIds, user.id(), license(body));
+        // 管理后台免审直发：ADMIN/OWNER 自己投的素材直接落 APPROVED（等于当场公开），
+        // 但仍要求 license 齐全、全部附件 SAFE；普通用户与 HELPER 投稿仍是 DRAFT 走审核。
+        boolean adminDirect = user.roles().stream().anyMatch(role -> "ADMIN".equals(role) || "OWNER".equals(role));
+        String initialStatus = adminDirect ? "APPROVED" : "DRAFT";
+        Map<String, Object> material = baseMaterial(id, str(body.get("slug")), str(body.get("kind")), initialStatus, str(body.get("visibility")), str(body.get("categoryId")), list(body.get("tags")), assetIds, user.id(), license(body));
         copySubmissionFields(body, material);
+        if (adminDirect) {
+            validateMaterialReady(material);
+            material.put("reviewedAt", nowIso());
+            material.put("reviewedBy", user.id());
+            material.put("publishedAt", nowIso());
+        }
         materials.put(id, material);
         for (String assetId : assetIds) {
             assets.get(assetId).put("materialId", id);
