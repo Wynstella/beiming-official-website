@@ -12,8 +12,8 @@
  * 界面照实写成只读，不给一个点了必然 403 的按钮。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { PageLayout } from '../../components/layout/PageLayout'
 import { LoadingState } from '../../components/feedback/LoadingState'
 import { EmptyState } from '../../components/feedback/EmptyState'
@@ -30,49 +30,19 @@ import {
   createExamSession,
   getCurrentExamSession,
   getCurrentWhitelistApplication,
-  getExamPaper,
   getMyExamSessions,
-  saveExamAnswers,
-  submitExam,
   getOnboardingProgress } from '../../api/modules/account'
 import { newIdempotencyKey } from '../../utils/idempotency'
 import { ROUTES } from '../../constants/routes'
-import { notify } from '../../notify/notifyStore'
 import { describeApiError } from '../../api/errorMessages'
 import { EXAM_STATUS_LABELS, EXAM_STATUS_TONE } from '../../constants/admission'
 import { ApiError } from '../../types/api'
 import type { WhitelistProbationView } from '../../types/view-models'
 import type {
-  ExamAnswerView,
   ExamSessionPage,
   ExamSessionView,
   ExamStatus,
 } from '../../types/view-models'
-
-/**
- * 考生侧试卷（`GET /exams/me/sessions/{id}/paper`）。
- * 公开响应不会带 correctOptionIds / referenceAnswer，所以这里也不声明，
- * 避免有人顺手在答题界面里把答案渲染出来。
- */
-interface ExamPaperQuestion {
-  questionId: string
-  type?: string
-  stem?: string
-  score?: number
-  options?: { optionId: string; text?: string }[]
-}
-
-interface ExamPaperView {
-  sessionId?: string
-  paperId?: string
-  timeLimitMinutes?: number
-  passScore?: number
-  questions?: ExamPaperQuestion[]
-  /** 某些版本的响应把题目放在 items 里，读取时两种都认。 */
-  items?: ExamPaperQuestion[]
-  answers?: ExamAnswerView[]
-  savedAnswers?: ExamAnswerView[]
-}
 
 /** 需要人工批改的两个状态：初次交卷待阅 / 补交后待阅。 */
 
@@ -96,13 +66,6 @@ const SERVER_TYPE_LABELS: Record<string, string> = {
   GUEST: '其他服游客',
 }
 
-
-const QUESTION_TYPE_LABELS: Record<string, string> = {
-  SINGLE_CHOICE: '单选',
-  MULTIPLE_CHOICE: '多选',
-  TRUE_FALSE: '判断',
-  SHORT_TEXT: '简答',
-}
 
 function StatusPill({ status }: { status?: ExamStatus }) {
   if (!status) return null
@@ -181,18 +144,12 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
   useEffect(() => { run(() => getMyExamSessions({ page, pageSize })) }, [run, page, pageSize])
 
 
-  // ── 考生侧：进行中考试 / 开始考试 / 答题 ──
+  // ── 考生侧：进行中考试 / 开始考试（答题在独立页 /exam/take/:sessionId） ──
+  const navigate = useNavigate()
   const [currentSession, setCurrentSession] = useState<ExamSessionView | null>(null)
   const [currentChecked, setCurrentChecked] = useState(false)
-  const [paper, setPaper] = useState<ExamPaperView | null>(null)
-  const [answers, setAnswers] = useState<
-    Record<string, { selectedOptionIds: string[]; textAnswer: string }>
-  >({})
-  const [examBusy, setExamBusy] = useState(false)
   const [starting, setStarting] = useState(false)
-  const [submittingPaper, setSubmittingPaper] = useState(false)
   const [examError, setExamError] = useState('')
-  const [examNotice, setExamNotice] = useState('')
 
   // 进度链要两份数据：当前入服申请 + 最近一场考核（花蝉 2026-12-05 要的六态）。
   /**
@@ -259,8 +216,6 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
     refreshProgress()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  const paperQuestions = paper?.questions ?? paper?.items ?? []
 
   /**
    * 三步模型（花蝉 2026-12-06 定的「二加一」）：左栏引导线，点开才出清单。
@@ -475,44 +430,13 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
   const retakeBlocked =
     !currentSession && recentSession?.result === 'FAILED' && !recentSession.retakeAuthorized
 
-  const answeredCount = paperQuestions.filter((question) => {
-    const value = answers[question.questionId]
-    if (!value) return false
-    return question.type === 'SHORT_TEXT'
-      ? value.textAnswer.trim().length > 0
-      : value.selectedOptionIds.length > 0
-  }).length
-
-  const fillAnswers = (next: ExamPaperView) => {
-    const initial: Record<string, { selectedOptionIds: string[]; textAnswer: string }> = {}
-    for (const answer of next.answers ?? next.savedAnswers ?? []) {
-      initial[answer.questionId] = {
-        selectedOptionIds: answer.selectedOptionIds ?? [],
-        textAnswer: answer.textAnswer ?? '',
-      }
-    }
-    setAnswers(initial)
-  }
-
-  const openPaper = async (sessionId: string) => {
-    setExamBusy(true)
-    setExamError('')
-    setExamNotice('')
-    try {
-      const next = (await getExamPaper(sessionId)) as ExamPaperView
-      setPaper(next)
-      fillAnswers(next)
-    } catch (e) {
-      setExamError(e instanceof ApiError ? describeApiError(e.code, e.message) : '试卷加载失败，请稍后重试。')
-    } finally {
-      setExamBusy(false)
-    }
-  }
-
+  /**
+   * 开一场考试。卷子拿回来后不在考核台展开 —— 跳到独立答题页（花蝉 2026-12-14：
+   * 「做题界面需要单独的考试界面」），考核台只管进度、开考与结果。
+   */
   const startExam = async () => {
     setStarting(true)
     setExamError('')
-    setExamNotice('')
     try {
       // 两轮制：通用守则卷先考（所有人），过了才轮到方向卷。后端对显式传 stage 的请求强校验顺序，
       // 所以这里必须按 onboarding 的真实进度选轮次，不能一律按方向出卷。
@@ -544,166 +468,11 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
         idempotencyKey: newIdempotencyKey(),
       })) as ExamSessionView
       setCurrentSession(created)
-      await openPaper(created.sessionId)
+      navigate(ROUTES.EXAM_TAKE.replace(':sessionId', encodeURIComponent(created.sessionId)))
     } catch (e) {
       setExamError(e instanceof ApiError ? describeApiError(e.code, e.message) : '创建考试失败，请稍后重试。')
     } finally {
       setStarting(false)
-    }
-  }
-
-  const toggleOption = (questionId: string, optionId: string, multiple: boolean) => {
-    setExamError('')
-    // 标记「有未保存的改动」，自动保存定时器据此决定要不要发。
-    dirty.current = true
-    setAnswers((current) => {
-      const previous = current[questionId] ?? { selectedOptionIds: [], textAnswer: '' }
-      const selected = previous.selectedOptionIds
-      const nextIds = multiple
-        ? selected.includes(optionId)
-          ? selected.filter((id) => id !== optionId)
-          : [...selected, optionId]
-        : [optionId]
-      return { ...current, [questionId]: { ...previous, selectedOptionIds: nextIds } }
-    })
-  }
-
-  const answerPayload = () =>
-    Object.entries(answers).map(([questionId, value]) => ({
-      questionId,
-      ...(value.textAnswer.trim() ? { textAnswer: value.textAnswer } : {}),
-      ...(value.selectedOptionIds.length ? { selectedOptionIds: value.selectedOptionIds } : {}),
-    }))
-
-  /**
-   * 答案自动存服务器（花蝉 2026-12-15 定：「考试内容答题内容可以存，以免答案丢失」）。
-   *
-   * 以前这里**只有手动「保存草稿」**，考生答了半小时切页/刷新就全没了。
-   * 逐题作答后 `dirty` 置位，定时器每 20 秒把有变化的答案推一次
-   * （`PUT /exams/me/sessions/{id}/answers`，落 `exam_sessions.answer_snapshot`，
-   * 重进卷面由 `paperView.answers` 回填）。
-   *
-   * 三条必须守住的：
-   * ① 只在 `IN_PROGRESS` 且确实改过（`dirty`）时发，不做空转；
-   * ② 失败不打扰考生 —— 存不上只在角落说一句，绝不能把人拦在卷面上；
-   * ③ 自动保存**不碰** `examBusy`：那是切页/交卷的忙碌态，会被这里误锁。
-   */
-  const dirty = useRef(false)
-  const autoSaveNoticeRef = useRef<number | null>(null)
-  /**
-   * 定时器闭包会一直看到首帧的 `answers`（初始 `{}`），所以用 ref 同步最新值。
-   * 不加这一层，自动保存每次都在发空答案 —— 界面看着「已自动保存」，
-   * 服务器那边却把考生刚写的答案覆盖成空数组，比不存还糟。
-   */
-  const answersRef = useRef(answers)
-  answersRef.current = answers
-  const payloadOfRef = () =>
-    Object.entries(answersRef.current).map(([questionId, value]) => ({
-      questionId,
-      ...(value.textAnswer.trim() ? { textAnswer: value.textAnswer } : {}),
-      ...(value.selectedOptionIds.length ? { selectedOptionIds: value.selectedOptionIds } : {}),
-    }))
-
-  useEffect(() => {
-    if (!currentSession || !paper) return
-    if (currentSession.status && currentSession.status !== 'IN_PROGRESS') return
-    const timer = window.setInterval(() => {
-      if (!dirty.current) return
-      // 清位放在最前：即使这次失败也不会连发两次同一份内容（下一轮还会再试）。
-      dirty.current = false
-      void saveExamAnswers(currentSession.sessionId, {
-        answers: payloadOfRef(),
-        idempotencyKey: newIdempotencyKey(),
-      })
-        .then(() => {
-          setExamError('')
-          setExamNotice('答案已自动保存')
-          if (autoSaveNoticeRef.current) window.clearTimeout(autoSaveNoticeRef.current)
-          autoSaveNoticeRef.current = window.setTimeout(() => setExamNotice(''), 1500)
-        })
-        .catch(() => {
-          // 存不上不打断作答：置回 dirty，下一轮重试；提示走角落，不进 examError。
-          dirty.current = true
-        })
-    }, 20000)
-    return () => window.clearInterval(timer)
-    // answers 不进依赖：定时器要拿最新的答案，但它本身不该因每次敲字重建。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSession, paper])
-
-  // 离开页面前尽量把最后一点改动推上去（best-effort，不 await）。
-  useEffect(() => {
-    const onHide = () => {
-      if (!dirty.current || !currentSession) return
-      dirty.current = false
-      void saveExamAnswers(currentSession.sessionId, {
-        answers: payloadOfRef(),
-        idempotencyKey: newIdempotencyKey(),
-      })
-    }
-    window.addEventListener('beforeunload', onHide)
-    document.addEventListener('visibilitychange', onHide)
-    return () => {
-      window.removeEventListener('beforeunload', onHide)
-      document.removeEventListener('visibilitychange', onHide)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSession])
-
-  const saveDraft = async () => {
-    if (!currentSession) return
-    setExamBusy(true)
-    setExamError('')
-    setExamNotice('')
-    try {
-      await saveExamAnswers(currentSession.sessionId, {
-        answers: answerPayload(),
-        idempotencyKey: newIdempotencyKey(),
-      })
-      setExamNotice('草稿已保存，可以关掉页面稍后继续。')
-    } catch (e) {
-      setExamError(e instanceof ApiError ? describeApiError(e.code, e.message) : '草稿保存失败，请稍后重试。')
-    } finally {
-      setExamBusy(false)
-    }
-  }
-
-  const submitPaper = async () => {
-    if (!currentSession) return
-    const unanswered = paperQuestions.filter((question) => {
-      const value = answers[question.questionId]
-      if (!value) return true
-      return question.type === 'SHORT_TEXT'
-        ? value.textAnswer.trim().length === 0
-        : value.selectedOptionIds.length === 0
-    })
-    const tip =
-      unanswered.length > 0
-        ? `还有 ${unanswered.length} 道题没作答，提交后不能再修改。确定提交吗？`
-        : '提交后不能再修改，确定提交吗？'
-    if (typeof window !== 'undefined' && !window.confirm(tip)) return
-
-    setSubmittingPaper(true)
-    setExamError('')
-    setExamNotice('')
-    try {
-      // 答案要跟交卷一起递：后端按 body.answers 判分，只给 sessionId 会被当空答案拒掉。
-      await submitExam(currentSession.sessionId, {
-        answers: answerPayload(),
-        idempotencyKey: newIdempotencyKey(),
-      })
-      setPaper(null)
-      setCurrentSession(null)
-      setExamNotice('试卷已提交。判分完成后，结果会出现在下面的考核记录里。')
-      // 页内提示留着（判分是后面的事），右下再给一条「刚刚做成了」的回执
-      notify.toast('试卷已提交，判分结果会出现在考核记录里')
-      refreshCurrent()
-      refreshProgress()
-      void run(() => getMyExamSessions({ page, pageSize }))
-    } catch (e) {
-      setExamError(e instanceof ApiError ? describeApiError(e.code, e.message) : '提交失败，请稍后重试。')
-    } finally {
-      setSubmittingPaper(false)
     }
   }
 
@@ -943,7 +712,7 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
       <section className="mb-3 overflow-hidden rounded-b-lg border border-t-0 border-ink/15 bg-indigo px-6 py-5 text-rice-50">
         {!currentChecked && <p className="text-xs text-rice-50/70">正在检查是否有进行中的考试…</p>}
 
-        {currentChecked && !currentSession && !paper && (
+        {currentChecked && !currentSession && (
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0">
               <p className="text-[11px] tracking-[0.18em] text-rice-50/60">下一步</p>
@@ -999,7 +768,7 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
           </div>
         )}
 
-        {currentSession && !paper && (
+        {currentSession && (
           <div className="flex flex-wrap items-center justify-between gap-4">
             {/* 2026-12-08：原来这里又写一遍「进行中的考核 + 卷名」，与上方考籍登记表右栏
                 的标题完全重复。行动卡只留「什么时候开始/截止 + 按钮」，标题交给上面那张表。 */}
@@ -1018,7 +787,9 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
               <StatusPill status={currentSession.status} />
               <button
                 type="button"
-                onClick={() => void openPaper(currentSession.sessionId)}
+                onClick={() =>
+                  navigate(ROUTES.EXAM_TAKE.replace(':sessionId', encodeURIComponent(currentSession.sessionId)))
+                }
                 className="rounded-md bg-rice-50 px-5 py-2 font-display text-sm text-indigo transition-opacity hover:opacity-90"
               >
                 继续答题
@@ -1028,128 +799,6 @@ export function ExamPage({ standalone = false }: ExamPageProps = {}) {
         )}
 
         {examError && <p className="mt-3 text-xs text-cinnabar">{examError}</p>}
-        {examNotice && (
-          <p role="status" className="mt-3 rounded-md bg-rice-50/15 px-3 py-2 text-xs text-rice-50">
-            {examNotice}
-          </p>
-        )}
-
-        {paper && currentSession && (
-          <div className="panel-ink mt-3 p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="font-display text-sm text-ochre">
-                  答题 · {currentSession.title ?? currentSession.direction ?? '准入考核'}
-                </h3>
-                <p className="mt-1 text-xs text-text-muted">
-                  {paper.timeLimitMinutes ? `限时 ${paper.timeLimitMinutes} 分钟` : '不限时'}
-                  {paper.passScore != null ? ` · 及格 ${paper.passScore} 分` : ''}
-                  {' · '}共 {paperQuestions.length} 题
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPaper(null)}
-                className="text-xs text-text-secondary underline hover:text-text-primary"
-              >
-                收起
-              </button>
-            </div>
-
-            {examBusy && <LoadingState />}
-
-            {!examBusy && paperQuestions.length === 0 && (
-              <EmptyState
-                title="这份试卷还没有题目"
-                text="模板可能还没发布题目，请联系管理员确认后再开始考试。"
-              />
-            )}
-
-            <div className="mt-3 space-y-4">
-              {paperQuestions.map((question, index) => {
-                const value = answers[question.questionId] ?? { selectedOptionIds: [], textAnswer: '' }
-                const isShort = question.type === 'SHORT_TEXT'
-                const multiple = question.type === 'MULTIPLE_CHOICE'
-                return (
-                  <div key={question.questionId} className="rounded-sm border border-ink/20 p-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <p className="text-sm text-text-primary">
-                        {index + 1}. {question.stem ?? '题干缺失'}
-                      </p>
-                      <span className="shrink-0 text-[11px] text-text-muted">
-                        {QUESTION_TYPE_LABELS[question.type ?? ''] ?? question.type ?? '题目'} · {question.score ?? 0} 分
-                      </span>
-                    </div>
-
-                    {isShort ? (
-                      <textarea
-                        value={value.textAnswer}
-                        onChange={(event) => {
-                          const textAnswer = event.target.value
-                          // 简答题也要标脏，否则只在选择题上起作用。
-                          dirty.current = true
-                          setAnswers((current) => ({
-                            ...current,
-                            [question.questionId]: { ...value, textAnswer },
-                          }))
-                          setExamError('')
-                        }}
-                        rows={4}
-                        maxLength={2000}
-                        aria-label={`第 ${index + 1} 题作答`}
-                        placeholder="写下你的答案（可保存草稿，交卷前都能改）"
-                        className="mt-2 w-full rounded-md border border-ink-600 bg-surface-dark px-3 py-2 text-sm text-text-primary outline-none focus:border-indigo"
-                      />
-                    ) : (
-                      <div className="mt-2 space-y-1">
-                        {(question.options ?? []).map((option) => (
-                          <label
-                            key={option.optionId}
-                            className="flex items-start gap-2 text-sm text-text-secondary"
-                          >
-                            <input
-                              type={multiple ? 'checkbox' : 'radio'}
-                              name={`exam-${question.questionId}`}
-                              checked={value.selectedOptionIds.includes(option.optionId)}
-                              onChange={() => toggleOption(question.questionId, option.optionId, multiple)}
-                              className="mt-1"
-                            />
-                            <span>{option.text ?? option.optionId}</span>
-                          </label>
-                        ))}
-                        {(question.options ?? []).length === 0 && (
-                          <p className="text-xs text-text-muted">这道题还没有选项，请联系管理员。</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-
-            <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-ink/20 pt-3">
-              <button
-                type="button"
-                onClick={() => void saveDraft()}
-                disabled={examBusy || submittingPaper}
-                className="rounded-full border border-ink/30 bg-rice-50 px-4 py-1.5 text-xs text-ink-800 transition-colors hover:bg-rice-100 disabled:opacity-50"
-              >
-                保存草稿
-              </button>
-              <button
-                type="button"
-                onClick={() => void submitPaper()}
-                disabled={examBusy || submittingPaper}
-                className="rounded-full bg-ochre px-5 py-2 text-xs font-semibold text-rice-50 shadow-sm transition-colors hover:bg-ochre-ink hover:text-rice-50 disabled:opacity-60"
-              >
-                {submittingPaper ? '提交中…' : '提交试卷'}
-              </button>
-              <span className="text-xs text-text-muted">
-                已答 {answeredCount} / {paperQuestions.length} 题。交卷后不能再修改，未批阅的简答题会进入人工阅卷。
-              </span>
-            </div>
-          </div>
-        )}
       </section>
 
       <div className="grid gap-3 lg:grid-cols-[1fr_340px]">

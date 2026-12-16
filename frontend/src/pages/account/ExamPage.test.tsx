@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 
 const mySessions = {
   items: [{ sessionId: 's-1', title: '生存服考核', status: 'AUTO_PASSED', createdAt: '2026-12-01T10:00:00Z' }],
@@ -112,6 +112,23 @@ vi.mock('../../hooks/useCurrentUser', () => ({
 }))
 
 import { ExamPage } from './ExamPage'
+
+/** 带路由落地页：点击后 navigate 到哪就显示哪，专门验证「跳没跳到独立答题页」。 */
+function Landing() {
+  const loc = useLocation()
+  return <div data-testid="landing">{loc.pathname}</div>
+}
+
+function renderExamAt(initial = '/exam') {
+  return render(
+    <MemoryRouter initialEntries={[initial]}>
+      <Routes>
+        <Route path="/exam" element={<ExamPage />} />
+        <Route path="/exam/take/:sessionId" element={<Landing />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
 
 describe('ExamPage 双视图', () => {
   beforeEach(() => {
@@ -294,87 +311,25 @@ describe('ExamPage 双视图', () => {
     expect(body.applicationId).not.toBe('wl-1011')
   })
 
-  /**
-   * 2026-12-15 花蝉定：「考试内容答题内容可以存，以免答案丢失」。
-   * 以前只有手动「保存草稿」按钮 —— 答到一半切页/刷新，答案全没。
-   * 这条钉住「作答后 20 秒内自动推一次到服务器」。
-   */
-  it('作答后 20 秒自动把答案存到服务器，不用手动点保存草稿', async () => {
+/** 答题界面搬到独立页（`/exam/take/:sessionId`）之后，考核台只管「点按钮 → 跳过去」。 */
+  it('有进行中的考试：点「继续答题」跳到独立答题页 /exam/take/:sessionId', async () => {
     currentRole = 'USER'
     getCurrentExamSession.mockResolvedValueOnce(currentSession)
-    // waitFor 在 fake timers 下不会自己推进，配 shouldAdvanceTime 让它跟真实时钟走；
-    // 定时器本身用 advanceTimersByTime 手动推。
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      render(<MemoryRouter><ExamPage /></MemoryRouter>)
-
-      fireEvent.click(await screen.findByRole('button', { name: '继续答题' }))
-      expect(await screen.findByText(/末影箱能否被活塞推动/)).toBeTruthy()
-
-      // 还没作答 → 定时器即使到点也不该发（不做空转）
-      vi.advanceTimersByTime(20000)
-      expect(saveExamAnswers).not.toHaveBeenCalled()
-
-      const radios = screen.getAllByRole('radio')
-      fireEvent.click(radios[1])
-      await waitFor(() => expect(screen.getByText(/已答 1 \/ 2 题/)).toBeTruthy())
-
-      vi.advanceTimersByTime(20000)
-      await waitFor(() => expect(saveExamAnswers).toHaveBeenCalled())
-      const [, body] = saveExamAnswers.mock.calls[0] as [string, Record<string, unknown>]
-      expect((body.answers as unknown[]).length).toBeGreaterThan(0)
-      // 自动保存不能悄悄占用 examBusy（那是切页/交卷的忙碌态）
-      expect(screen.getByRole('button', { name: '提交试卷' })).toBeTruthy()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('有进行中的考试时继续答题，选完选项提交会调 submitExam', async () => {
-    currentRole = 'USER'
-    getCurrentExamSession.mockResolvedValueOnce(currentSession)
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
-    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    renderExamAt('/exam')
 
     fireEvent.click(await screen.findByRole('button', { name: '继续答题' }))
-    expect(await screen.findByText(/末影箱能否被活塞推动/)).toBeTruthy()
-    expect(screen.getByText(/限时 60 分钟/)).toBeTruthy()
-
-    const radios = screen.getAllByRole('radio')
-    fireEvent.click(radios[1])
-    expect(screen.getByText(/已答 1 \/ 2 题/)).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: '提交试卷' }))
-    await waitFor(() => expect(submitExam).toHaveBeenCalled())
-    // 关键：交卷必须把答案一起递上去。只给 sessionId 会被后端当成空答案，
-    // 回 400/40001「填写内容不符合要求」——就是「点提交没反应」的那次事故。
-    const [, body] = submitExam.mock.calls[0]
-    expect(body).toMatchObject({ answers: expect.any(Array) })
-    expect((body as { answers: unknown[] }).answers.length).toBeGreaterThan(0)
-    expect(confirmSpy).toHaveBeenCalled()
-    confirmSpy.mockRestore()
+    await waitFor(() => expect(screen.getByTestId('landing')).toHaveTextContent('/exam/take/s-live'))
   })
 
-  it('保存草稿会把已选答案交给后端', async () => {
+  it('开始考试成功后直接进独立答题页，不在考核台展开卷子', async () => {
     currentRole = 'USER'
-    getCurrentExamSession.mockResolvedValueOnce(currentSession)
-    render(<MemoryRouter><ExamPage /></MemoryRouter>)
+    getCurrentWhitelistApplication.mockResolvedValue(null)
+    renderExamAt('/exam')
 
-    fireEvent.click(await screen.findByRole('button', { name: '继续答题' }))
-    await screen.findByText(/末影箱能否被活塞推动/)
-    fireEvent.click(screen.getAllByRole('radio')[0])
-    fireEvent.click(screen.getByRole('button', { name: '保存草稿' }))
-
-    await waitFor(() =>
-      expect(saveExamAnswers).toHaveBeenCalledWith(
-        's-live',
-        expect.objectContaining({
-          answers: [expect.objectContaining({ questionId: 'q-1', selectedOptionIds: ['o-1'] })],
-          idempotencyKey: expect.any(String),
-        }),
-      ),
-    )
-    expect(await screen.findByText(/草稿已保存/)).toBeTruthy()
+    const btn = await screen.findByRole('button', { name: '开始考试' })
+    fireEvent.click(btn)
+    await waitFor(() => expect(screen.getByTestId('landing')).toHaveTextContent('/exam/take/s-live'))
+    expect(screen.queryByText(/末影箱能否被活塞推动/)).toBeNull()
   })
 
   it('记录加载失败时显示网络错误并可重试', async () => {

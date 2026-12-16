@@ -25,13 +25,13 @@ import { InkStroke } from '../../components/common/InkStroke'
 import { useRequest } from '../../hooks/useRequest'
 import {
   getExamPaper,
-  getMyExamSessions,
   saveExamAnswers,
   submitExam,
 } from '../../api/modules/account'
 import { ApiError } from '../../types/api'
 import { describeApiError } from '../../api/errorMessages'
 import { ROUTES } from '../../constants/routes'
+import { notify } from '../../notify/notifyStore'
 
 const DIRECTION_LABEL: Record<string, string> = {
   GENERAL: '通用守则卷',
@@ -271,8 +271,10 @@ export function ExamTakePage() {
         idempotencyKey: newIdempotencyKey(),
       })
       dirty.current = false
+      notify.toast('试卷已提交，判分结果会出现在考核记录里')
       // 交完直接回考核台：结果、下一步、要不要考方向卷都在那页
-      navigate(`${ROUTES.EXAM}?submitted=${encodeURIComponent(sessionId)}`, { replace: true })
+      // （考核台挂载时会自己刷新 progress/current，这里不需要再带 query 参数）
+      navigate(ROUTES.EXAM, { replace: true })
     } catch (e: unknown) {
       setFailure(
         e instanceof ApiError
@@ -575,21 +577,4 @@ export function ExamTakePage() {
       )}
     </div>
   )
-}
-
-/** 供测试与考核台复用：从会话列表里挑出还在进行中的那一场。 */
-export async function resolveActiveSessionId(): Promise<string | null> {
-  const current = (await getCurrentExamSessionSafe()) as { sessionId?: string } | null
-  return current?.sessionId ?? null
-}
-
-async function getCurrentExamSessionSafe(): Promise<unknown> {
-  try {
-    const list = (await getMyExamSessions({ page: 1, pageSize: 5 })) as {
-      items?: Array<{ sessionId?: string; status?: string }>
-    }
-    return (list?.items ?? []).find((item) => item.status === 'IN_PROGRESS') ?? null
-  } catch {
-    return null
-  }
 }
