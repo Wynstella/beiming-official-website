@@ -3883,7 +3883,7 @@ class UnifiedBackendRegistry {
             "community", "activity", "calendar", "changelog",
             "ops-control", "cloudreve-sync", "backup-recovery", "alerting", "plugin-integration",
             "cross-platform-notification", "ops-image-market",
-            "guide", "material", "online-map"
+            "guide", "material", "online-map", "follows"
     );
     private final UnifiedConfigProvider configProvider;
     private final UnifiedAuditSink auditSink;

@@ -65,6 +65,7 @@ PostgreSQL 是正式持久化数据库。所有涉及新增、更新、状态流
 | `server-status` | `/api/v1/server-status` | `business-core` | 25 |
 | `resource` | `/api/v1/resources` | `business-core` | 29 |
 | `admin` | `/api/v1/admin` | `business-core` | 10 |
+| `follows` | `/api/v1/follows` | `business-core` | 5 |
 | `onboarding` | `/api/v1/onboarding` | `admission-core` | 15 |
 | `exam` | `/api/v1/exams` | `admission-core` | 28 |
 | `whitelist` | `/api/v1/whitelist` | `admission-core` | 20 |
@@ -401,6 +402,30 @@ PostgreSQL 是 `notification` 正式持久化验收依据。新增、更新、�
 - 删除只是把 `deleted_at` 写上，消息本人视图隐藏，不物理删除、不做撤回。
 - 会话与消息落 `dm_conversations` / `dm_participants` / `dm_messages`，重启读回。
 - 防滥用（每日首条限 5 个新人）尚未实现，等社区关注关系接通后再补，不在接口里假装有。
+
+## 关注关系（/follows）
+
+登录成员之间的单向关注。`/api/v1/follows` 由统一后端的 `follows` 模块承载；关注者是当前登录账号，被关注者是公开成员编号（`mem_*`）。只做出方向和粉丝方向各一个列表、一个按成员看的关系摘要。
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/follows/me/following` | 登录 | 我关注的成员，按关注时间倒序。`page`（从 1 开始）、`pageSize`（默认 20，上限 100）；非法分页 `400/40002`。 |
+| GET | `/api/v1/follows/me/followers` | 登录 | 关注我的成员，按关注时间倒序，分页同上。 |
+| POST | `/api/v1/follows/me/following/{memberId}` | 登录 | 关注该成员。请求体可选 `{idempotencyKey}`（8–80 字）。重复关注返回 200 与同一条关系，不新增行。 |
+| DELETE | `/api/v1/follows/me/following/{memberId}` | 登录 | 取消关注。没有这条关系时同样返回 200（`following=false`），不报错。 |
+| GET | `/api/v1/follows/members/{memberId}` | 公开（登录可选） | 该成员的关系摘要：`memberId`、`followersCount`、`followingCount`、`following`（当前登录者是否关注了 ta；匿名或未登录时为 `false`）、`displayName`。 |
+
+列表项字段：`memberId`、`displayName`、`followedAt`（ISO-8601）。分页响应统一 `data.items`、`data.page`、`data.pageSize`、`data.total`。关注/取消关注响应：`{memberId, following, followersCount, followedAt}`（取关时 `followedAt` 为 `null`）。
+
+规则：
+- 未登录返回 `401/41001`；`memberId` 缺失或不是合法成员编号返回 `400/40001`；目标不是存在中的成员档案返回 `404/49970 member not found`；不能关注自己，返回 `400/40001 cannot follow yourself`。**关注者自己也必须已建档**，否则返回 `400/40001 member profile required` —— 关注是成员之间的关系，没建档的账号关注别人会让对方粉丝列表出现空行。
+- 目标必须存在成员档案：实现经 `MemberAccountHolder` 把 `memberId` 翻成账号 ID，再经 `AccountDisplayNameHolder` 确认账号存在；翻不到一律 `404/49970`，**不把未知字符串当成员**。
+- 幂等：同一操作者、同一作用域（`follows.follow` / `follows.unfollow`）、同一 `idempotencyKey`、同一请求指纹返回首次响应；同键不同指纹返回 `409/49972`。幂等记录落 `app_idempotency_records`。
+- 关注 / 取消关注写接口同事务写入业务表 `follows`、`app_audit_logs`（动作 `FOLLOW_ADDED` / `FOLLOW_REMOVED`，目标类型 `FOLLOW`）、`app_idempotency_records`（带幂等键时）和 `app_request_logs`。审计或幂等写入失败必须阻断写操作。
+- 持久化落 `follows` 表（`follow_id` 主键、`follower_user_id`、`follower_member_id`、`followee_user_id`、`followee_member_id`、`created_at`，`(follower_user_id, followee_user_id)` 唯一）。模块启动时从库读回内存；取消关注删除对应行。
+- 不修改 `profile` / `auth` 的表，只读它们的只读契约（`MemberAccountHolder`、`AccountDisplayNameHolder`、`MemberLookup`）。
+
+PostgreSQL 是 `follows` 正式持久化验收依据。自动化测试必须用 `SpringBootTest` 的 `RANDOM_PORT` 通过真实 HTTP 请求进入后端，不允许用 MockMvc 替代真实链路。必须覆盖：关注后列表与摘要、取消关注、重复关注不新增行、关注自己 `400/40001`、未建档账号关注 `400/40001`、未知成员 `404/49970`、匿名 `401/41001`、非法分页 `400/40002`、幂等重放与同键不同指纹 `409/49972`。每个成功写接口后必须用独立 SQL 查询验证 `follows`、`app_audit_logs` 和 `app_request_logs`；带 `idempotencyKey` 时还必须验证 `app_idempotency_records`，并在测试日志输出 `SQL evidence`。`follows`、公共审计、幂等记录和请求日志必须同事务提交，审计失败或幂等写入失败都必须回滚业务写入。
 
 ### 个人数据导出（/me/data-export）
 

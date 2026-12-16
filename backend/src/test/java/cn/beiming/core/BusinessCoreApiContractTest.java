@@ -216,9 +216,10 @@ class BusinessCoreApiContractTest {
         // （/auth/mfa/status|setup|enable|disable 与 /auth/login/mfa，2026-12-13）。
         // 198 → 199：个人数据导出 GET /api/v1/me/data-export（2026-12-13）。
         // 199 → 206：站内私信七条（会话列表/开会话/消息列表/发消息/已读/屏蔽/未读数，2026-12-13）。
+        // 206 → 211：关注关系五条（我关注的/我的粉丝/关注/取关/成员关系摘要，2026-12-16）。
         // 注意：本 context 只扫 core/auth/profile/notification/content/serverstatus/resource/admin，
         // 不含 exam —— 剔除考核资格端点不在这里计数，别跟着加。
-        assertThat(apiRouteMappings).isEqualTo(206);
+        assertThat(apiRouteMappings).isEqualTo(211);
         assertThat(apiRoutes).contains(
                 "/api/v1/auth/me",
                 "/api/v1/auth/me/profile",
@@ -239,7 +240,11 @@ class BusinessCoreApiContractTest {
                 "/api/v1/admin/overview",
                 "/api/v1/business-core/health",
                 "/api/v1/business-core/admin/ops/summary",
-                "/api/v1/business-core/admin/production-readiness"
+                "/api/v1/business-core/admin/production-readiness",
+                "/api/v1/follows/me/following",
+                "/api/v1/follows/me/followers",
+                "/api/v1/follows/me/following/{memberId}",
+                "/api/v1/follows/members/{memberId}"
         );
     }
 

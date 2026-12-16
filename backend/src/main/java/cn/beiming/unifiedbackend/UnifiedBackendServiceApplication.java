@@ -44,6 +44,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
                 "cn.beiming.site",
                 "cn.beiming.export",
                 "cn.beiming.dm",
+                "cn.beiming.follows",
                 "cn.beiming.attendance",
                 "cn.beiming.portalcore",
                 "cn.beiming.guide",
