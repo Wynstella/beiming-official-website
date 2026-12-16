@@ -3972,4 +3972,4 @@ if (!applicationId.startsWith("app-")) throw new ExamException(409, 43910, "onbo
 - 前端全量 **586/586**，`npm run build` 成功（105 文件）
 - 未做：容器实测（本机构建已过）
 - 现场数据：花蝉说「删掉就行」→ 容器里 `x_chengzi` 的占位档案 `mem_0cb5fcb0-a7fe-465f-ada1-90256ae771ca` 已从 `profile_members` 删除（引用查过：`whitelist_profile_activations` 1 行 `member_id` 文本、外键只挂 `whitelist_applications`；其余表 0 引用），重启后端后复查为 0。`whitelist_applications`(wl-1025 APPROVED) 与 onboarding/exam 行保留未动。
-- 名录里还有两条老占位档案（非本轮产生）：`mem_30340f51-…`（helper，ACTIVE）、`mem_d5926aad-…`（owner，ARCHIVED），等花蝉一句话要不要一起删。
+- 名录里还有两条老占位档案（非本轮产生）：`mem_30340f51-…`（helper，ACTIVE）、`mem_d5926aad-…`（owner，ARCHIVED）→ 花蝉 19:26 说「测试的档案删了就行」：两条连同 `mem_66a36365-…`（user 种子账号，displayName=user、MC 绑定占位 `UsrA0dcd91b…`）一起从 `profile_members` 删除，重启后端后公开名录只剩 `mem_d339f21f-…`（花蝉 / huachan）。未删行：`activity_registrations` 1 条（areg-4，act-16，CONFIRMED）、`whitelist_profile_activations` 各若干（文本无外键）。
