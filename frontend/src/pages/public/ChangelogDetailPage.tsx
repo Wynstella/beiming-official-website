@@ -86,7 +86,7 @@ export function ChangelogDetailPage() {
 
   useDocumentMeta(data ? { title: `${data.title} · 北冥`, description: data.summary, type: 'article' } : null)
   const { data: list, run: runList } = useRequest<PageResult<ReleaseBrief>>()
-  const { user } = usePermissions()
+  const { user, hasRole } = usePermissions()
   const [adminOpen, setAdminOpen] = useState(false)
   const [adminRelease, setAdminRelease] = useState<AdminChangelogRelease | null>(null)
   const [adminLoading, setAdminLoading] = useState(false)
@@ -238,8 +238,9 @@ export function ChangelogDetailPage() {
       <article className="mx-auto max-w-3xl">
         <BackNav to={ROUTES.CHANGELOG} label="更新日志" />
 
-        {/* 只给 staff 看。公开页面上摆一个点了 403 的按钮，比不摆更糟。 */}
-        {user ? (
+        {/* 只给 staff 看（HELPER/ADMIN/OWNER）—— 后端 admin 端点一律 requireStaff。
+            公开页面上摆一个点了 403 的按钮，比不摆更糟。 */}
+        {hasRole('HELPER') ? (
           <div className="mt-3 flex justify-end">
             <button
               type="button"

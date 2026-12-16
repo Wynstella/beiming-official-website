@@ -33,7 +33,7 @@ export function ChangelogPage() {
   const [type, setType] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
   const { data, loading, error, run } = useRequest<PageResult<ChangelogSummary>>()
-  const { user } = usePermissions()
+  const { hasRole } = usePermissions()
   const [editorOpen, setEditorOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -42,9 +42,11 @@ export function ChangelogPage() {
   /**
    * 右键空白处和标题栏那个按钮共用一份定义 —— 只写一次，
    * 不会出现「右键有、按钮没有」或者反过来。
-   * 能登录的人就能建草稿，发布要过审核，所以不按 ADMIN 卡。
+   * 后端 POST /changelog/admin/releases 是 requireStaff（HELPER/ADMIN/OWNER）：
+   * 普通登录用户点了只会 403。HELPER 建出来是 DRAFT 走审核，ADMIN/OWNER 建出来即 APPROVED。
    */
-  const pageMenu: MenuItem[] = user
+  const canCreate = hasRole('HELPER')
+  const pageMenu: MenuItem[] = canCreate
     ? [
         {
           kind: 'item',
@@ -107,7 +109,7 @@ export function ChangelogPage() {
             服务端、插件、规则与资源包的变更记录，按发布时间倒序排列。
           </p>
           <InkStroke className="mt-5" />
-          {user ? (
+          {canCreate ? (
             <button
               type="button"
               className="btn-ink-ghost mt-4 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"

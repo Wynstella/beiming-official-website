@@ -29,13 +29,15 @@ vi.mock('../../api/modules/public', () => ({
   getChangelogReleases: (params?: Record<string, unknown>) => getChangelogReleases(params),
 }))
 
-/* 新建入口只在登录后出现，这里让 user 可控；右键菜单在 jsdom 里没有意义，直接空实现 */
+/* 新建入口只给 staff（HELPER+）：后端 POST /changelog/admin/releases 是 requireStaff，
+   普通登录用户点了 403。mockUser 带 role，hasRole 按 role 判。 */
 let mockUser: { userId: string; role: string } | null = null
+const ROLE_RANK: Record<string, number> = { OWNER: 3, ADMIN: 2, HELPER: 1, USER: 0 }
 vi.mock('../../hooks/usePermissions', () => ({
   usePermissions: () => ({
     user: mockUser,
-    canAccessAdmin: false,
-    hasRole: () => false,
+    canAccessAdmin: (ROLE_RANK[mockUser?.role ?? 'USER'] ?? 0) >= 1,
+    hasRole: (required: string) => (ROLE_RANK[mockUser?.role ?? 'USER'] ?? 0) >= (ROLE_RANK[required] ?? 99),
     hasCapability: () => false,
   }),
 }))
@@ -103,9 +105,22 @@ describe('更新日志页', () => {
     expect(screen.queryByText('新建更新日志')).toBeNull()
   })
 
-  it('登录后点新建打开抽屉，提交成功刷新列表并提示草稿状态', async () => {
-    mockUser = { userId: 'usr_1', role: 'USER' }
-    createAdminRelease.mockResolvedValue({ releaseId: 'r-new', status: 'DRAFT' })
+  it('普通登录用户也不给新建入口 —— 后端 requireStaff，点了只会 403', async () => {
+    mockUser = { userId: 'usr_reader', role: 'USER' }
+    renderPage()
+    expect(await screen.findByText('十二月版本更新')).toBeTruthy()
+    expect(screen.queryByText('新建更新日志')).toBeNull()
+  })
+
+  it('HELPER 登录后有新建入口', async () => {
+    mockUser = { userId: 'usr_helper', role: 'HELPER' }
+    renderPage()
+    expect(await screen.findByText('新建更新日志')).toBeTruthy()
+  })
+
+  it('HELPER 点新建打开抽屉，提交成功刷新列表并提示已通过状态', async () => {
+    mockUser = { userId: 'usr_helper', role: 'HELPER' }
+    createAdminRelease.mockResolvedValue({ releaseId: 'r-new', status: 'APPROVED' })
     renderPage()
 
     const entry = await screen.findByText('新建更新日志')
