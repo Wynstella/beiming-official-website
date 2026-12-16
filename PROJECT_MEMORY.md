@@ -4166,3 +4166,31 @@ if (!applicationId.startsWith("app-")) throw new ExamException(409, 43910, "onbo
   - user（真实档案 `ARCHIVED` + MC `UsedName`）发帖 201，`author.memberId == mem_6b2ef1e8-…`、`memberStatusSnapshot == ARCHIVED`、`minecraftIdSnapshot == UsedName`，响应不含 `<userId>_mc`；
   - admin 临时置 `PENDING_PROFILE`（finally 恢复 ACTIVE）后发帖 `409/49022 pending profile cannot post`；
   - 处罚缺 `targetMemberId` → `400/40001 invalid targetMemberId`；`member-<userId>` → `400/40001 targetMemberId mismatch`；真实 `mem_*` → `201` 原样记录；撤销 `200 REVOKED`、帖子删除 `200 DELETED`（残留即时清理）。
+
+## 2026-12-17 06:xx：material 畸形入参不再 500 + 补上 HELPER 自审封堵（实测漏封）
+
+**契约（docs 先改）**
+
+- 免审直发章节加两条：
+  - **封堵 `HELPER` 自审**：原来只写了 `activity`/`calendar`/`changelog`，**漏了 `material`**——容器实测 `helper` 自投素材→`submit-review`→自己 `approve` 能 200 通过。补：`material` 的 `approve`/`reject`/`request-changes` 对「作者 == 当前 HELPER」回 `403/42001 role denied`，ADMIN/OWNER 审照常、HELPER 审别人照常。
+  - **字段类型/必填校验不得 500**：`material` 上传会话与投稿请求体畸形（缺 `kind`、`expectedMimeTypes` 含 null/非字符串、`expectedFileNames` 含非字符串、`maxFileSizeBytes` 非数字、complete 的 `files` 含 null 元素/`fileSizeBytes` 非数字、`POST /admin/categories` 的 `sortOrder` 非数字）全部回 `400`，不得冒成 `500/51700`。未预期异常回 `500/51700` 时写 ERROR 日志（含 requestId 与堆栈）。
+
+**实现（`MaterialModule.java`）**
+
+- `validateUploadSessionBody`：`kind` 判 null 后再查 `KINDS`（原来 `KINDS.contains(null)` 在 `Set.of` 上抛 NPE → 500）；用 `rawList` 取原始列表逐元素判 `instanceof String` → `400/43712 invalid file name|invalid mime`。
+- `completeUploadSession`：`rawList(body.get("files"))` 逐元素判 `instanceof Map`（原来 `listOfMaps` 对非 Map 元素抛 `ClassCastException` → 500）。
+- `validateUploadedFile`：`fileSizeBytes` 必须是 `Number` 或 null（字符串 → `400/43712 invalid file size`）。
+- `intValue`：`Integer.parseInt` 包 try/catch → `MaterialException(400,40001,"invalid number")`。
+- `review`：头部加 HELPER 自审判定（有 ADMIN/OWNER 角色不拦，自己的 `authorUserId` 才拦）→ `MaterialException(403,42001,"role denied")`。
+- `MaterialExceptionHandler.unexpected`：加 `Logger` ERROR 日志（原注释写着"留日志"但实际没写；`MaterialController.currentRequestId()` 取值）。
+
+**测试**
+
+- `MaterialApiContractTest` 新增 `helperCannotReviewOwnSubmission`：helper 自投→自审三接口 `403/42001`→admin 审 `200`→helper 审种子 `mat-pending-approve` `200`。红灯→绿灯。
+- `malformedFieldTypesReturn400Not500` 里自己造的 `Map.of` 不可变 body 改 `LinkedHashMap`（原第 215 行 `UnsupportedOperationException` 是测试自身问题）。
+- `MaterialApiContractTest` **11 tests 全绿**；后端全量 **961 tests, 0 failures, BUILD SUCCESS**（959 → 961：新增 `helperCannotReviewOwnSubmission` 与 `malformedFieldTypesReturn400Not500` 两条契约测试）。
+
+**真容器验收（重新 build backend，md5 `3ac49e69e0f71051facbfc992f6d8416` 宿主=容器）**
+
+- `scratch/verify-material-hardening.py` **16/16 PASS**：畸形字段 7 条全 400（`invalid kind`/`invalid mime`/`invalid file name`/`invalid number`）；helper 自投自审 3 接口 `403/42001`；admin 审 helper `200`；helper 审别人 `200`；admin 直发 `201 APPROVED` + 公开可见 `200`。
+- 注：验收脚本踩一次坑——`maxFileSizeBytes` 填 1024 但文件写 2048 字节 → `400/43712 file too large`，改 4096 后过。说明 `validateUploadedFile` 的尺寸校验生效。

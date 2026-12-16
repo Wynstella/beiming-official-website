@@ -172,6 +172,96 @@ class MaterialApiContractTest {
     }
 
     @Test
+    @DisplayName("MAT-SELF HELPER 不能审自己投递的素材：approve/reject/request-changes 回 403/42001，ADMIN 审照常")
+    void helperCannotReviewOwnSubmission() throws Exception {
+        JsonNode session = performJson(post("/api/v1/materials/me/upload-sessions")
+                .header("Authorization", bearer("helper-token")), validUploadSession("self-review.png", "helper-self-session"), 201);
+        JsonNode uploaded = performJson(patch("/api/v1/materials/me/upload-sessions/" + session.at("/data/uploadSessionId").asText() + "/complete")
+                .header("Authorization", bearer("helper-token")),
+                completeBody(session.at("/data/uploadTicket").asText(), "self-review.png", "helper-self-complete"), 200);
+        String assetId = uploaded.at("/data/items/0/assetId").asText();
+        Map<String, Object> body = with(validSubmission("helper-self-review", "helper-self-review"), "assetIds", List.of(assetId));
+        body.put("coverAssetId", assetId);
+        JsonNode draft = performJson(post("/api/v1/materials/me/submissions")
+                .header("Authorization", bearer("helper-token")), body, 201);
+        assertThat(draft.at("/data/status").asText()).isEqualTo("DRAFT");
+        String materialId = draft.at("/data/materialId").asText();
+        performJson(patch("/api/v1/materials/me/submissions/" + materialId + "/submit-review")
+                .header("Authorization", bearer("helper-token")), reason("submit"), 200);
+
+        performJson(patch("/api/v1/materials/admin/items/" + materialId + "/approve")
+                .header("Authorization", bearer("helper-token")), review("self approve"), 403, 42001);
+        performJson(patch("/api/v1/materials/admin/items/" + materialId + "/reject")
+                .header("Authorization", bearer("helper-token")), with(review("self reject"), "publicComment", "self"), 403, 42001);
+        performJson(patch("/api/v1/materials/admin/items/" + materialId + "/request-changes")
+                .header("Authorization", bearer("helper-token")), with(review("self changes"), "publicComment", "self"), 403, 42001);
+
+        // ADMIN 审 HELPER 投稿照常
+        performJson(patch("/api/v1/materials/admin/items/" + materialId + "/approve")
+                .header("Authorization", bearer("admin-token")), review("ok"), 200);
+        // HELPER 审别人的投稿照常（种子数据 mat-pending-approve 作者是 member）
+        performJson(patch("/api/v1/materials/admin/items/mat-pending-approve/approve")
+                .header("Authorization", bearer("helper-token")), review("helper reviews member"), 200);
+    }
+
+    @Test
+    @DisplayName("MAT-TYPE 字段类型错误/缺失回 400，不得冒成 500/51700")
+    void malformedFieldTypesReturn400Not500() throws Exception {
+        // 上传会话：缺 kind / kind=null / 列表元素类型不对 / 非数字大小
+        Map<String, Object> noKind = validUploadSession("shot.png", "type-no-kind");
+        noKind.remove("kind");
+        performJson(post("/api/v1/materials/me/upload-sessions")
+                .header("Authorization", bearer("member-token")), noKind, 400, 40001);
+        performJson(post("/api/v1/materials/me/upload-sessions")
+                .header("Authorization", bearer("member-token")),
+                with(validUploadSession("shot.png", "type-null-kind"), "kind", null), 400, 40001);
+
+        Map<String, Object> nullMime = validUploadSession("shot.png", "type-null-mime");
+        nullMime.put("expectedMimeTypes", java.util.Arrays.asList("image/png", null));
+        performJson(post("/api/v1/materials/me/upload-sessions")
+                .header("Authorization", bearer("member-token")), nullMime, 400, 43712);
+
+        Map<String, Object> numericName = validUploadSession("shot.png", "type-num-name");
+        numericName.put("expectedFileNames", List.of(123));
+        performJson(post("/api/v1/materials/me/upload-sessions")
+                .header("Authorization", bearer("member-token")), numericName, 400, 43712);
+
+        performJson(post("/api/v1/materials/me/upload-sessions")
+                .header("Authorization", bearer("member-token")),
+                with(validUploadSession("shot.png", "type-bad-size"), "maxFileSizeBytes", "abc"), 400, 40001);
+
+        // 上传完成：files 含 null 元素 / fileSizeBytes 非数字
+        JsonNode session = performJson(post("/api/v1/materials/me/upload-sessions")
+                .header("Authorization", bearer("member-token")), validUploadSession("type-ok.png", "type-complete-ok"), 201);
+        String sessionId = session.at("/data/uploadSessionId").asText();
+        String ticket = session.at("/data/uploadTicket").asText();
+        Map<String, Object> nullFile = new LinkedHashMap<>();
+        nullFile.put("uploadTicket", ticket);
+        nullFile.put("files", java.util.Arrays.asList((Object) null));
+        nullFile.put("idempotencyKey", "type-complete-null");
+        performJson(patch("/api/v1/materials/me/upload-sessions/" + sessionId + "/complete")
+                .header("Authorization", bearer("member-token")), nullFile, 400, 43712);
+        Map<String, Object> file = new LinkedHashMap<>();
+        file.put("displayName", "type-ok.png");
+        file.put("mimeType", "image/png");
+        file.put("extension", "png");
+        file.put("fileSizeBytes", "abc");
+        file.put("checksumSha256", "a".repeat(64));
+        file.put("signature", "PNG");
+        Map<String, Object> badSizeFile = new LinkedHashMap<>();
+        badSizeFile.put("uploadTicket", ticket);
+        badSizeFile.put("files", List.of(file));
+        badSizeFile.put("idempotencyKey", "type-complete-size");
+        performJson(patch("/api/v1/materials/me/upload-sessions/" + sessionId + "/complete")
+                .header("Authorization", bearer("member-token")), badSizeFile, 400, 43712);
+
+        // 分类：sortOrder 非数字
+        performJson(post("/api/v1/materials/admin/categories")
+                .header("Authorization", bearer("admin-token")),
+                with(validCategory("type-cat"), "sortOrder", "abc"), 400, 40001);
+    }
+
+    @Test
     @DisplayName("MAT-UPLOAD covers upload session, complete, file security validation, idempotency, ownership, and storage failures")
     void uploadContract() throws Exception {
         Map<String, Object> sessionBody = validUploadSession("new-spawn.png", "upload-1");

@@ -27,6 +27,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -646,12 +648,15 @@ class MaterialStore {
         if (!"PENDING_UPLOAD".equals(status)) {
             throw new MaterialException(409, 43710, "upload session already completed");
         }
-        List<Map<String, Object>> files = listOfMaps(body.get("files"));
-        if (files.isEmpty() || files.size() > intValue(session.get("maxFiles"), 1)) {
+        List<?> rawFiles = rawList(body.get("files"));
+        if (rawFiles.isEmpty() || rawFiles.size() > intValue(session.get("maxFiles"), 1)) {
             throw new MaterialException(400, 43712, "invalid file count");
         }
         List<Map<String, Object>> created = new ArrayList<>();
-        for (Map<String, Object> file : files) {
+        for (Object rawFile : rawFiles) {
+            if (!(rawFile instanceof Map<?, ?> rawMap)) throw new MaterialException(400, 43712, "invalid file");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> file = (Map<String, Object>) rawMap;
             validateUploadedFile(session, file);
             String assetId = "asset-" + (++idSeq);
             Map<String, Object> asset = asset(assetId, null, user.id(), "SAFE", str(file.get("displayName")));
@@ -812,6 +817,11 @@ class MaterialStore {
 
     synchronized Map<String, Object> review(AuthUser actor, String materialId, Map<String, Object> body, HttpServletRequest request, String action) {
         Map<String, Object> material = requireMaterial(materialId);
+        // 封堵 HELPER 自审（2026-12-17）：HELPER 能建素材投稿（DRAFT），但审自己投的那条要 403/42001。
+        if (actor.roles().contains("HELPER") && !actor.roles().contains("ADMIN") && !actor.roles().contains("OWNER")
+                && actor.id().equals(material.get("authorUserId"))) {
+            throw new MaterialException(403, 42001, "role denied");
+        }
         validateReason(body);
         requireReview(body);
         String key = str(body.get("idempotencyKey"));
@@ -1213,21 +1223,32 @@ class MaterialStore {
     }
 
     private void validateUploadSessionBody(Map<String, Object> body) {
+        // 字段类型/必填校验不得 500（2026-12-17）：缺 kind、元素类型不对、数字字段是字符串
+        // 都走 400，不允许 ClassCastException / NumberFormatException 冒成 500/51700。
         String kind = str(body.get("kind"));
-        if (!KINDS.contains(kind)) throw new MaterialException(400, 40001, "invalid kind");
-        List<String> names = list(body.get("expectedFileNames"));
+        if (kind == null || !KINDS.contains(kind)) throw new MaterialException(400, 40001, "invalid kind");
+        List<?> names = rawList(body.get("expectedFileNames"));
         if (names.isEmpty() || names.size() > 10) throw new MaterialException(400, 40001, "invalid file count");
         if (str(body.get("checksumSha256")) == null || !str(body.get("checksumSha256")).matches("[a-f0-9]{64}")) throw new MaterialException(400, 40001, "invalid checksum");
-        if (intValue(body.get("maxFileSizeBytes"), 0) < 1 || intValue(body.get("maxFileSizeBytes"), 0) > 10_485_760) throw new MaterialException(400, 40001, "invalid size");
-        for (String name : names) validateFileName(name);
-        for (String mime : list(body.get("expectedMimeTypes"))) {
-            if (!allowedMimeTypes(kind).contains(mime)) throw new MaterialException(400, 43712, "invalid mime");
+        int maxFileSizeBytes = intValue(body.get("maxFileSizeBytes"), 0);
+        if (maxFileSizeBytes < 1 || maxFileSizeBytes > 10_485_760) throw new MaterialException(400, 40001, "invalid size");
+        for (Object rawName : names) {
+            if (!(rawName instanceof String name)) throw new MaterialException(400, 43712, "invalid file name");
+            validateFileName(name);
+        }
+        for (Object rawMime : rawList(body.get("expectedMimeTypes"))) {
+            if (!(rawMime instanceof String mime) || !allowedMimeTypes(kind).contains(mime)) {
+                throw new MaterialException(400, 43712, "invalid mime");
+            }
         }
     }
 
     private void validateUploadedFile(Map<String, Object> session, Map<String, Object> file) {
         String displayName = str(file.get("displayName"));
         validateFileName(displayName);
+        if (!(file.get("fileSizeBytes") == null || file.get("fileSizeBytes") instanceof Number)) {
+            throw new MaterialException(400, 43712, "invalid file size");
+        }
         if (intValue(file.get("fileSizeBytes"), 0) > intValue(session.get("maxFileSizeBytes"), 0)) throw new MaterialException(400, 43712, "file too large");
         String extension = lower(str(file.get("extension")));
         if (!displayName.toLowerCase().endsWith("." + extension)) throw new MaterialException(400, 43712, "extension mismatch");
@@ -1506,6 +1527,11 @@ class MaterialStore {
         throw new MaterialException(400, 40001, "invalid object");
     }
 
+    private static List<?> rawList(Object value) {
+        if (value instanceof List<?> list) return list;
+        return List.of();
+    }
+
     private static String str(Object value) {
         return value == null ? null : value.toString();
     }
@@ -1527,7 +1553,11 @@ class MaterialStore {
     private static int intValue(Object value, int fallback) {
         if (value == null) return fallback;
         if (value instanceof Number number) return number.intValue();
-        return Integer.parseInt(value.toString());
+        try {
+            return Integer.parseInt(value.toString());
+        } catch (NumberFormatException ex) {
+            throw new MaterialException(400, 40001, "invalid number");
+        }
     }
 }
 
@@ -1742,6 +1772,8 @@ class MaterialRequestIdFilter extends OncePerRequestFilter {
 
 @RestControllerAdvice(assignableTypes = MaterialController.class)
 class MaterialExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger("cn.beiming.material.MaterialExceptionHandler");
+
     @ExceptionHandler(MaterialException.class)
     ResponseEntity<Map<String, Object>> handle(MaterialException ex) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -1755,6 +1787,8 @@ class MaterialExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> unexpected(Exception ex) {
+        // 未预期异常必须留日志（含 requestId 与堆栈），否则线上只能靠猜。
+        log.error("material 未预期异常 → 51700，requestId={}", MaterialController.currentRequestId(), ex);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", 51700);
         body.put("message", "material internal error");
