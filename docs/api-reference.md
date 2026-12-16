@@ -119,6 +119,29 @@ PostgreSQL 是正式持久化数据库。所有涉及新增、更新、状态流
 
 `guide` 负责指南、规则、指令和外部交流入口。`material` 负责素材投稿、展示、精选、审核和授权。`online-map` 负责在线地图 provider、世界、图层、marker、区域、嵌入配置和健康快照。
 
+### 管理后台免审直发（2026-12-16 定）
+
+`ADMIN` / `OWNER` 本身就握有发布权，管理后台写入口创建的内容不再绕一圈审核。各模块创建后的初始状态固定为：
+
+| 模块 | 创建入口 | `ADMIN`/`OWNER` 创建后的初始状态 | 之后 |
+| --- | --- | --- | --- |
+| `content` | `POST /admin/items` | `APPROVED`（无 `publishedAt`，未公开） | `publish` 一步公开并写 `publishedAt`（仍受 `visibility` 与可见窗口约束） |
+| `guide` | `POST /admin/articles` | `APPROVED` | `publish` 一步公开并写 `publishedAt`；`SERVER_RULE` 发布时按规则切 `current` |
+| `resource` | `POST /admin/items` | `APPROVED` | 无版本不能上线；加版本后 `publish` 一步公开 |
+| `activity` | `POST /admin/events` | `APPROVED` | `publish` 一步进 `REGISTRATION_OPEN` 并写 `publishedAt` |
+| `calendar` | `POST /admin/events` | `APPROVED` | `publish` 一步进 `PUBLISHED` |
+| `changelog` | `POST /admin/releases` | `APPROVED` | `publish` 一步进 `PUBLISHED` |
+| `material` | `POST /me/submissions` | `APPROVED` 并写 `publishedAt`（即公开） | 该模块没有独立发布步，`APPROVED` 即可见；仍需 `license` 与全部附件 `SAFE`，否则回对应校验错误 |
+
+- **免审 ≠ 免发布。** 除 `material` 外，管理员创建后仍是「已通过·待发布」：`publish` 是单独一步，走既有状态机、审计与通知，管理员自己点一次就上线，不再出现「自己提交→自己审批」的空转。
+- **审核段只服务于投稿。** `HELPER` 创建的内容仍按各模块状态机走 `DRAFT → PENDING_REVIEW → APPROVED`；普通用户投稿（`guide /me/articles`、`material /me/submissions`）仍需审核，不变。
+- **封堵 `HELPER` 自审。** `activity`、`calendar`、`changelog` 的 `approve` / `reject` / `request-changes`（以及 `calendar` 的 `approve` 目标状态）对「创建者 == 当前 `HELPER`」返回 `403/42001`；`ADMIN` / `OWNER` 审 `HELPER` 投稿照常。
+- 存量 `DRAFT` 数据经 `submit-review` / `approve` 处理照旧可用；`content` 的 `publish` 另外允许 `DRAFT`、`REJECTED`、`NEEDS_CHANGES` 直接发布（管理员直接行使发布权，不必先补审核）。
+- **「已通过·待发布」可归档、可删除。** `APPROVED` 且未发布（`content`/`guide` 看 `publishedAt` 为空；`resource`/`calendar`/`changelog` 看是否尚未 `publish`）不是线上内容：这几个模块的 `archive` / `delete` 允许集合都含 `APPROVED`，已发布的下线（`OFFLINE`）才进入归档/删除。否则管理员免审建出来的条目会变成「建了就删不掉」。`activity` 的 `archive` / `delete` 原本就只限 `ADMIN`/`OWNER`、无前置状态限制，`APPROVED` 可直接归档或删除。
+- `content` 与 `guide` 的版本恢复仍把内容恢复成 `DRAFT`（恢复是回滚编辑而非发布），但 `content` 可用 `publish` 一步重新上线。
+- `community` 帖子不适用本条：帖子按机器三级判定（违规词直接拒、可疑词进人工审核），不按角色分叉；`community` 投票 `POST /admin/polls` 建 `DRAFT` 再 `/open` 是「开始投票」不是审核。
+- `ops-control` 高风险审批与 `backup-recovery` 恢复申请要求非创建者审批，方向相反，不适用本条。
+- **可选字段为空不得 500（2026-12-17 补）**：`guide` 的 `visibleFrom` / `visibleUntil` 是可选字段，不填表示立即可见、不过期；`isPublicVisible` 判空后放行，不再 `Instant.parse(null)` 抛 NPE → 公开详情 500。`resource` 的 `bootstrap()` 从库读回后把 `idSeq` 推到已有 `ver-<n>` 最大编号之后（此前重启恒 1000，重启后首个 `createVersion` 生成 `ver-1001`，其下载入口 `entry-ver-1001` 撞 `resource_download_entries` 唯一键 → 整个建版本请求 500）。
 
 ## auth 模块接口
 
