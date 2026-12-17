@@ -29,7 +29,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                 // 本用例验证「网关进程内挂载路由优先于 catch-all 代理」，路径能被命中即为通过。
                 // 它用 owner-token 这类桩 token 换取主体；ops-control 接真实会话后桩 token 默认关闭，
                 // 这里显式开启，否则 401 会被误读成「路由没挂载」。
-                "ops-control.auth.stub-tokens-enabled=true"
+                "ops-control.auth.stub-tokens-enabled=true",
+                // 网关管理接口也收紧了：硬编码桩 token 默认关闭，这里显式打开才能继续用 helper-token。
+                "api-gateway.auth.local-stub-tokens-enabled=true"
         })
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.BEFORE_EACH_TEST_METHOD)

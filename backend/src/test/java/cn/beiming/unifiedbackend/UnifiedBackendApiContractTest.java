@@ -24,7 +24,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(classes = UnifiedBackendServiceApplication.class)
+@SpringBootTest(classes = UnifiedBackendServiceApplication.class,
+        properties = {
+                // 网关管理接口只认真实会话（2026-12-17）；本契约测试仍用 owner-token/admin-token
+                // 这类桩 token 表述角色，显式打开开关。
+                "api-gateway.auth.local-stub-tokens-enabled=true"
+        })
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.BEFORE_EACH_TEST_METHOD)
 class UnifiedBackendApiContractTest {

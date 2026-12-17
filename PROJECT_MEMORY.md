@@ -4267,3 +4267,39 @@ requestId 取值按各模块既有设施，别照抄：`request.getAttribute("re
 
 - 前端 `NotificationPage` 的「去处理」是 `<a href>` 整页跳，没改成 SPA `Link`（能通，不是本 bug）。
 - 其他模块通知的 actionUrl 没逐条在真容器点通，只做了形态扫库。
+
+## 2026-12-17 15:3x 网关管理接口认真实会话（C 项）—— 桩 token 收紧
+
+**症状**：带真实登录会话（`ses_*`）打 `/api/v1/gateway/admin/routes`、`/api/v1/gateway/admin/upstreams` 一律 `502 {"code":46000,"message":"auth verification unavailable"}`，后台网关页整页打不开；`/api/v1/gateway/health` 正常（匿名）。用 `owner-token` 这类硬编码字符串反而 200。
+
+**根因（两条叠在一起）**
+1. `GatewayModule.requireAnyRole` 只有两条路：先查 `localRoles(header)` 的硬编码桩 token，否则 `verifyRemoteAuthContext` → `callAuthVerify` 用 HTTP 回环打 `127.0.0.1:8130/api/v1/auth/session/verify`。统一后端只有一个进程、8130 无人监听，回环必失败 → 46000。
+2. `localRoles` 无条件生效，`owner-token`/`admin-token`/`helper-token` 几个字面量写在仓库里，读到仓库就等于拿到最高角色。容器部署也没关。
+
+**改动**
+- `GatewayController` 注入 `ObjectProvider<cn.beiming.core.AuthSessionResolver>` + `boolean localStubTokensEnabled`（`api-gateway.auth.local-stub-tokens-enabled`，默认 false）。新增 `resolveLocalAuthContext` / `hasLocalSessionResolver`。
+- `requireAnyRole`：本进程解析成功就用（不再发任何 HTTP）；本进程有解析器但 token 无效 → 直接 `401/41001 invalid session`；只有本进程没有解析器 bean（网关独立部署切片）才保留老的回环路径。
+- `localRoles` 开头 `if (!localStubTokensEnabled) return Optional.empty();`。
+- `docs/api-reference.md` 在 `## auth 模块接口` 前新增「api-gateway 模块接口（统一后端内挂载）」：端点清单、鉴权口径（本进程优先、回环兜底）、错误码（401/41000、401/41003、401/41001、403/42001）、桩开关、验收口径。
+- 三个既有测试显式开桩：`UnifiedBackendApiContractTest`（新加 properties）、`UnifiedBackendInProcessMountTest`、`UnifiedBackendRealHttpRehearsalTest`。
+
+**测试**
+- 新增 `unifiedbackend/GatewayAdminSessionAuthTest`（3 条）：
+  - `GATEWAY-AUTH-001` admin 真实会话读 routes/upstreams 200/code:0 且 25 条
+  - `GATEWAY-AUTH-002` owner 读 ops/summary 200、user 403/42001、无 token 401/41000
+  - `GATEWAY-AUTH-003` 伪造 `ses_` 401/41001（不是 502）
+- 红灯：首跑真实会话落回环回 500（不是 200）—— 证明 bug 可复现。
+- 绿灯：`GatewayAdminSessionAuthTest` 3/0；连带 `UnifiedBackendApiContractTest,UnifiedBackendInProcessMountTest,UnifiedBackendRealHttpRehearsalTest` 合计 112/0。
+- 后端全量 `mvn test`：963 tests, 0 failures, 0 errors（`BUILD SUCCESS`，proc_a192796949c2）。
+
+**真容器验收**
+- `mvn package -DskipTests` → `docker compose build backend` → `up -d --force-recreate backend`；healthy；容器内 `/app/unified-backend-service.jar` md5 `14d43b39a07868dc450beacfe447f6fd` = 宿主。
+- `scratch/verify-gateway-admin-auth.py` 7 checks / 0 failed：admin routes/upstreams 200(25 条)、owner summary 200、user 403/42001、anon 401/41000、假 ses_ 401/41001、硬编码 `owner-token` 401/41001。
+
+**踩坑**
+- `GatewayModule.java` 是 CRLF 长文件，`patch` 两次把缩进推歪（多了 4 空格）。改法：python 读 bytes、按 `\r\n` 拼好原样替换，直接 `open(p,'wb')` 写回；不要用 `patch` 工具改这种文件的整段缩进。
+- 三个测试的属性块行尾不一致（两个 CRLF 一个 LF），替换字符串必须按各自实际行尾拼。
+
+**没做（本轮边界）**
+- `scratch/verify-gateway-admin-auth.py` 里 `fake-session` 用的 token 是 `bad-token-x`，不是真的 `ses_xxx` 形态（`hasLocalSessionResolver` 对任何无效 token 都回 41001，够了）。
+- 代理业务路由（非 `/gateway/admin/**`）的身份透传没在容器里单独验；只验了管理接口。

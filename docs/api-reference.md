@@ -145,6 +145,17 @@ PostgreSQL 是正式持久化数据库。所有涉及新增、更新、状态流
 
 - **兜底 `@ExceptionHandler(Exception.class)` 必须写日志（2026-12-17 定，全模块）**：每个业务模块各有独立 `@RestControllerAdvice`，兜底分支把未捕获异常包成该模块统一错误码（`50000` auth / `51300` notification / `53000` attendance / `54800` calendar / `54900` changelog / `51900` guide / `51700` material / `51200` profile / `51500` server-status / `51600` resource / `51800` onboarding / `54000` community / `54600` activity / `51250` api-gateway / `55300` cloudreve-sync / `55400` backup-recovery / `55500` alerting / `55600` online-map / `55700` plugin-integration / `55800` cross-platform-notification / `55900` ops-image-market）。**该分支必须 `log.error` 带 requestId + 方法 + URI + 完整堆栈**，不允许只 `return 500`。理由：兜底吞异常不记日志 = 每个缺陷都是同一个无痕错误码，线上只能靠猜（2026-11-25 resource `51600`、2026-12-05 guide `51900`、2026-12-17 material `51700` 三次都因此多绕一大圈）。此条由 `ExceptionHandlerLoggingGuardTest` 源码扫描守门：仓库内任何兜底处理器缺 error/warn 调用即测试失败。
 
+## api-gateway 模块接口（统一后端内挂载）
+
+网关自身管理接口位于 `/api/v1/gateway/**`，与业务路径一起由 `backend:8135` 进程内承载：`GET /health`（匿名探活）、`GET /admin/ops/summary`、`GET /admin/routes`、`GET /admin/routes/{routeId}`、`GET /admin/upstreams`、`POST /admin/upstreams/{serviceKey}/health-refresh`、`GET /admin/request-logs`、`GET /admin/runtime-topology`，管理接口要求 `HELPER`/`ADMIN`/`OWNER` 任一角色。
+
+**鉴权：本进程会话优先，回环 HTTP 兜底（2026-12-17 定）**。`Authorization: Bearer <token>` 先经 `cn.beiming.core.AuthSessionResolver` 在本进程解析（与 `admin`/`guide`/`ops-control` 同一契约）：有效会话直接映射为 `GatewayAuthContext`（`roles` 取会话角色，`permissions` 取显式权限），不发起任何 HTTP；无效 token 回 `401/41001`。仅当本进程没有可用的 `AuthSessionResolver` bean（网关独立部署的切片上下文）时，才保留原先「HTTP 转发到 AUTH 路由的 `/api/v1/auth/session/verify`」的回环校验。统一后端只有一个进程、没有 8130 监听，原来的回环在容器里必得 `502/46000 auth verification unavailable`——那是本次修掉的缺陷。
+
+- 无 `Authorization` 头：`401/41000`；非 `Bearer ` 前缀：`401/41003`。角色不含允许集合：`403/42001`。
+- 硬编码桩 token（`owner-token` 等）只在 `api-gateway.auth.local-stub-tokens-enabled=true` 时启用，默认关闭；容器部署不设。
+- 代理业务路由（`/api/v1/**` 非网关管理路径）的身份透传同理：本进程解析成功则写 `X-Beiming-Actor-*` 与内部签名头，解析失败则不带身份头转发，由下游模块自己判 `401`。
+- 验收口径：带真实登录会话（`POST /api/v1/auth/login` 返回的 `ses_*`）访问 `GET /api/v1/gateway/admin/routes` 与 `/api/v1/gateway/admin/upstreams` 必须 `200/code:0`；`ADMIN` 用户可读；`USER` 会话 `403/42001`；不带 token `401/41000`。
+
 ## auth 模块接口
 
 `auth` 由 `business-core` 承载，路径前缀为 `/api/v1/auth`，负责登录、注册、当前用户、会话、邀请码、角色权限和 Minecraft 绑定，共 28 个路由。除 `POST /register`、`POST /login`、`POST /email/code`、`POST /password-reset/request` 和 `POST /password-reset/confirm` 外，其余接口都要求 `Authorization: Bearer <token>` 或可信网关身份头。前台自身接口（`/me`、`/me/sessions`、`/me/password`、`/me/minecraft-binding`、`/me/invitations`、`/me/invitations/{invitationId}/usage-records`）要求已登录；后台读取接口（`GET /admin/users`、`GET /admin/users/{userId}`、`GET /admin/invitations`、`GET /admin/invitations/{invitationId}/usage-records`）要求 `ADMIN` 或 `OWNER`；`PATCH /admin/users/{userId}`、`POST /admin/invitations` 和 `PATCH /admin/invitations/{invitationId}/disable` 要求 `ADMIN` 或 `OWNER`；`PUT /admin/users/{userId}/roles` 只允许 `OWNER`。其他模块不得自行实现登录逻辑，只能通过 `auth` 的正式接口或后端入口提供的认证上下文取得当前用户、角色、能力点和 Minecraft 绑定快照。

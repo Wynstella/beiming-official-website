@@ -77,13 +77,21 @@ class GatewayController {
     private final GatewayHttpClient client;
     private final ObjectMapper objectMapper;
     private final String internalSigningSecret;
+    /** 本进程真实会话解析器（统一后端里由 auth 模块提供）。网关独立部署的场景里没有这个 bean。 */
+    private final org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver;
+    /** 硬编码桩 token 开关：只在测试/切片上下文显式打开，容器部署不设。 */
+    private final boolean localStubTokensEnabled;
 
     GatewayController(GatewayState state, GatewayHttpClient client, ObjectMapper objectMapper,
-                      @Value("${api-gateway.internal-signing-secret:local-test-gateway-signing-secret}") String internalSigningSecret) {
+                      @Value("${api-gateway.internal-signing-secret:local-test-gateway-signing-secret}") String internalSigningSecret,
+                      org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver,
+                      @Value("${api-gateway.auth.local-stub-tokens-enabled:false}") boolean localStubTokensEnabled) {
         this.state = state;
         this.client = client;
         this.objectMapper = objectMapper;
         this.internalSigningSecret = internalSigningSecret;
+        this.sessionResolver = sessionResolver;
+        this.localStubTokensEnabled = localStubTokensEnabled;
     }
 
     @GetMapping("/api/v1/gateway/health")
@@ -346,16 +354,72 @@ class GatewayController {
         }
         Set<String> roles = localRoles(header).orElse(null);
         if (roles == null) {
-            GatewayAuthContext context = requireRemoteAuthContext(header);
-            request.setAttribute(AUTH_CONTEXT_ATTRIBUTE, context);
-            roles = context.roles();
+            GatewayAuthContext context = resolveLocalAuthContext(header);
+            if (context != null) {
+                request.setAttribute(AUTH_CONTEXT_ATTRIBUTE, context);
+                roles = context.roles();
+            } else if (hasLocalSessionResolver()) {
+                // 本进程能判会话，就不该再去别处问：无效 token 是 401，不是 502。
+                throw new GatewayApiException(HttpStatus.UNAUTHORIZED, 41001, "invalid session");
+            } else {
+                // 本进程没有可用的会话解析器（网关独立部署的切片上下文）才回环到 AUTH 路由。
+                // 统一后端是单进程、没有 8130 监听，回环必得 46000 —— 这就是 2026-12-17 修掉的缺陷。
+                context = requireRemoteAuthContext(header);
+                request.setAttribute(AUTH_CONTEXT_ATTRIBUTE, context);
+                roles = context.roles();
+            }
         }
         if (roles.stream().noneMatch(allowed::contains)) {
             throw new GatewayApiException(HttpStatus.FORBIDDEN, 42001, "role insufficient");
         }
     }
 
+    /** 网关所在进程里有没有 auth 提供的真实会话解析器。 */
+    private boolean hasLocalSessionResolver() {
+        return sessionResolver.getIfAvailable() != null;
+    }
+
+    /**
+     * 用本进程的 {@link cn.beiming.core.AuthSessionResolver} 解析真实会话。
+     * 没有解析器 bean 返回 {@code null}（让调用方回退到回环校验）；会话无效也返回 {@code null}，
+     * 由调用方决定回 41001 还是走回环。
+     */
+    private GatewayAuthContext resolveLocalAuthContext(String authorization) {
+        cn.beiming.core.AuthSessionResolver resolver = sessionResolver.getIfAvailable();
+        if (resolver == null) {
+            return null;
+        }
+        cn.beiming.core.AuthSessionResolver.ResolvedSession session = resolver.resolve(authorization);
+        if (session == null) {
+            return null;
+        }
+        Set<String> roles = new LinkedHashSet<>();
+        if (session.role() != null && !session.role().isBlank()) {
+            roles.add(session.role());
+        }
+        if (roles.isEmpty()) {
+            return null;
+        }
+        String minecraftId = null;
+        String minecraftUuid = null;
+        if (session.minecraftBinding() != null) {
+            Object id = session.minecraftBinding().get("minecraftId");
+            Object uuid = session.minecraftBinding().get("minecraftUuid");
+            minecraftId = id == null ? null : String.valueOf(id);
+            minecraftUuid = uuid == null ? null : String.valueOf(uuid);
+        }
+        return new GatewayAuthContext(session.userId(), roles, new LinkedHashSet<>(session.permissions()),
+                minecraftId, minecraftUuid);
+    }
+
+    /**
+     * 硬编码桩 token。只在 {@code api-gateway.auth.local-stub-tokens-enabled=true} 时启用 ——
+     * 这些字面量写在仓库里，任何人读到就等于拿到最高角色，默认必须关闭（容器部署不设该开关）。
+     */
     private Optional<Set<String>> localRoles(String authorization) {
+        if (!localStubTokensEnabled) {
+            return Optional.empty();
+        }
         if (authorization == null || !authorization.startsWith(BEARER_PREFIX)) {
             return Optional.empty();
         }
