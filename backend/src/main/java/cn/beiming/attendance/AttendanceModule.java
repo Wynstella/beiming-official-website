@@ -1,5 +1,8 @@
 package cn.beiming.attendance;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import cn.beiming.admission.AdmissionTrustedActor;
 import cn.beiming.admission.persistence.AttendancePersistence;
 import jakarta.servlet.FilterChain;
@@ -1856,6 +1859,8 @@ class AttendanceException extends RuntimeException {
 
 @RestControllerAdvice(basePackages = "cn.beiming.attendance")
 class AttendanceExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(AttendanceExceptionHandler.class);
+
     @ExceptionHandler(AttendanceException.class)
     ResponseEntity<Map<String, Object>> handleAttendance(AttendanceException ex) {
         return ResponseEntity.status(ex.httpStatus).body(error(ex.code, ex.getMessage()));
@@ -1868,6 +1873,8 @@ class AttendanceExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> handleUnexpected(Exception ex) {
+        log.error("attendance 未预期异常 → 53000，requestId={}", AttendanceController.requestId(), ex);
+
         return ResponseEntity.status(500).body(error(53000, "attendance internal error"));
     }
 

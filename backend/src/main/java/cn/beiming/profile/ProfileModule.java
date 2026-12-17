@@ -1,5 +1,8 @@
 package cn.beiming.profile;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
@@ -2838,6 +2841,8 @@ class ProfileStore {
 
 @RestControllerAdvice(assignableTypes = ProfileController.class)
 class ProfileExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(ProfileExceptionHandler.class);
+
     @ExceptionHandler(ApiException.class)
     ResponseEntity<Map<String, Object>> api(ApiException exception) {
         Map<String, Object> body = ProfileController.envelope(exception.code, exception.getMessage(), null);
@@ -2857,6 +2862,8 @@ class ProfileExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> any(Exception exception) {
+        log.error("profile 未预期异常 → 51200，requestId={}", RequestIdFilter.currentRequestId(), exception);
+
         int code = exception instanceof AuditWriteException ? 51201 : 51200;
         Map<String, Object> body = ProfileController.envelope(code, exception instanceof AuditWriteException ? "profile audit failed" : "profile internal error", null);
         body.put("requestId", RequestIdFilter.currentRequestId());

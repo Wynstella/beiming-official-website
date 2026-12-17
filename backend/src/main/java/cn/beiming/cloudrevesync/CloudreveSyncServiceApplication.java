@@ -1,5 +1,8 @@
 package cn.beiming.cloudrevesync;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
@@ -1367,6 +1370,8 @@ class CloudreveRequestIdFilter extends OncePerRequestFilter {
 
 @RestControllerAdvice(assignableTypes = CloudreveSyncController.class)
 class CloudreveExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(CloudreveExceptionHandler.class);
+
     @ExceptionHandler(CloudreveException.class)
     ResponseEntity<Map<String, Object>> api(CloudreveException exception, HttpServletRequest request) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -1379,6 +1384,8 @@ class CloudreveExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> fallback(Exception exception, HttpServletRequest request) {
+        log.error("cloudreve-sync 未预期异常 → 55300，requestId={} {} {}", request.getAttribute("requestId"), request.getMethod(), request.getRequestURI(), exception);
+
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", 55300);
         body.put("message", "cloudreve-sync internal error");

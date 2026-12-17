@@ -1,5 +1,8 @@
 package cn.beiming.backuprecovery;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
@@ -1363,6 +1366,8 @@ class BackupRecoveryRequestIdFilter extends OncePerRequestFilter {
 
 @RestControllerAdvice(assignableTypes = BackupRecoveryController.class)
 class BackupRecoveryExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(BackupRecoveryExceptionHandler.class);
+
     @ExceptionHandler(BackupRecoveryException.class)
     ResponseEntity<Map<String, Object>> api(BackupRecoveryException exception, HttpServletRequest request) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -1375,6 +1380,8 @@ class BackupRecoveryExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> fallback(Exception exception, HttpServletRequest request) {
+        log.error("backup-recovery 未预期异常 → 55400，requestId={} {} {}", request.getAttribute("requestId"), request.getMethod(), request.getRequestURI(), exception);
+
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", 55400);
         body.put("message", "backup-recovery internal error");

@@ -1,5 +1,8 @@
 package cn.beiming.apigateway;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
@@ -1206,6 +1209,8 @@ class GatewayApiException extends RuntimeException {
 
 @RestControllerAdvice(assignableTypes = GatewayController.class)
 class GatewayExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(GatewayExceptionHandler.class);
+
     @ExceptionHandler(GatewayApiException.class)
     ResponseEntity<Map<String, Object>> api(GatewayApiException ex) {
         Map<String, Object> body = envelope(ex.code, ex.getMessage(), null);
@@ -1217,6 +1222,8 @@ class GatewayExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> any(Exception ex) {
+        log.error("api-gateway 未预期异常 → 51250，requestId={}", RequestIdFilter.currentRequestId(), ex);
+
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(envelope(51250, "api gateway internal error", null));
     }
 

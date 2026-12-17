@@ -1,5 +1,8 @@
 package cn.beiming.serverstatus;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
@@ -2111,6 +2114,8 @@ class RequestIdFilter extends OncePerRequestFilter {
 
 @RestControllerAdvice(assignableTypes = ServerStatusController.class)
 class ServerStatusExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(ServerStatusExceptionHandler.class);
+
     @ExceptionHandler(ServerStatusException.class)
     ResponseEntity<Map<String, Object>> serverStatus(ServerStatusException exception) {
         Map<String, Object> body = ServerStatusController.envelope(exception.code, exception.getMessage(), null);
@@ -2130,6 +2135,8 @@ class ServerStatusExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> unexpected(Exception exception) {
+        log.error("server-status 未预期异常 → 51500，requestId={}", RequestIdFilter.currentRequestId(), exception);
+
         Map<String, Object> body = ServerStatusController.envelope(51500, "server-status internal error", null);
         body.put("requestId", RequestIdFilter.currentRequestId());
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body);

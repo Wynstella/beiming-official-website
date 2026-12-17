@@ -1,5 +1,8 @@
 package cn.beiming.alerting;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import cn.beiming.crossplatformnotification.AlertingExternalDeliveryAdapter;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -1831,6 +1834,8 @@ class AlertingRequestIdFilter extends OncePerRequestFilter {
 
 @RestControllerAdvice(assignableTypes = AlertingController.class)
 class AlertingExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(AlertingExceptionHandler.class);
+
     @ExceptionHandler(AlertingException.class)
     ResponseEntity<Map<String, Object>> api(AlertingException exception, HttpServletRequest request) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -1843,6 +1848,8 @@ class AlertingExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> fallback(Exception exception, HttpServletRequest request) {
+        log.error("alerting 未预期异常 → 55500，requestId={} {} {}", request.getAttribute("requestId"), request.getMethod(), request.getRequestURI(), exception);
+
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", 55500);
         body.put("message", "alerting internal error");

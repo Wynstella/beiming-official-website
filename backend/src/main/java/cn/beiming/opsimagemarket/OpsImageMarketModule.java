@@ -1,5 +1,8 @@
 package cn.beiming.opsimagemarket;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
@@ -1393,6 +1396,8 @@ class OimRequestIdFilter extends OncePerRequestFilter {
 
 @RestControllerAdvice(assignableTypes = OpsImageMarketController.class)
 class OimErrorHandler {
+    private static final Logger log = LoggerFactory.getLogger(OimErrorHandler.class);
+
     @ExceptionHandler(OimApiException.class)
     ResponseEntity<Map<String, Object>> handle(OimApiException ex, HttpServletRequest request) {
         return ResponseEntity.status(ex.status())
@@ -1402,6 +1407,8 @@ class OimErrorHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> handleGeneric(Exception ex, HttpServletRequest request) {
+        log.error("ops-image-market 未预期异常 → 55900，requestId={} {} {}", requestId(request), request.getMethod(), request.getRequestURI(), ex);
+
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .header("X-Request-Id", requestId(request))
                 .body(map("code", 55900, "message", "ops image market internal error", "data", null, "requestId", requestId(request)));

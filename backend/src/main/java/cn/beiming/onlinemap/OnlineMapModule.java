@@ -1,5 +1,8 @@
 package cn.beiming.onlinemap;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import jakarta.annotation.PostConstruct;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -1545,6 +1548,8 @@ class OnlineMapSnapshotFlushFilter extends OncePerRequestFilter {
 
 @RestControllerAdvice(assignableTypes = OnlineMapController.class)
 class OnlineMapExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(OnlineMapExceptionHandler.class);
+
     @ExceptionHandler(OnlineMapException.class)
     ResponseEntity<Map<String, Object>> api(OnlineMapException exception, HttpServletRequest request) {
         Map<String, Object> body = new LinkedHashMap<>();
@@ -1557,6 +1562,8 @@ class OnlineMapExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> fallback(Exception exception, HttpServletRequest request) {
+        log.error("online-map 未预期异常 → 55600，requestId={} {} {}", request.getAttribute("requestId"), request.getMethod(), request.getRequestURI(), exception);
+
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", 55600);
         body.put("message", "online-map internal error");

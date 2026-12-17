@@ -1,5 +1,8 @@
 package cn.beiming.notification;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
@@ -2352,6 +2355,8 @@ class NotificationStore {
 
 @RestControllerAdvice(assignableTypes = NotificationController.class)
 class NotificationExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(NotificationExceptionHandler.class);
+
     @ExceptionHandler(ApiException.class)
     ResponseEntity<Map<String, Object>> api(ApiException exception) {
         Map<String, Object> body = NotificationController.envelope(exception.code, exception.getMessage(), null);
@@ -2371,6 +2376,8 @@ class NotificationExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> any(Exception exception) {
+        log.error("notification 未预期异常 → 51300，requestId={}", RequestIdFilter.currentRequestId(), exception);
+
         Map<String, Object> body = NotificationController.envelope(51300, "notification internal error", null);
         body.put("requestId", RequestIdFilter.currentRequestId());
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(body);

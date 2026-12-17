@@ -1,5 +1,8 @@
 package cn.beiming.crossplatformnotification;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
@@ -2633,6 +2636,8 @@ class CpnApiException extends RuntimeException {
 
 @RestControllerAdvice(assignableTypes = CrossPlatformNotificationController.class)
 class CpnExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(CpnExceptionHandler.class);
+
     @ExceptionHandler(CpnApiException.class)
     ResponseEntity<Map<String, Object>> handle(CpnApiException exception, HttpServletRequest request) {
         return error(request, exception.status, exception.code, exception.getMessage());
@@ -2640,6 +2645,8 @@ class CpnExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> handleUnexpected(Exception exception, HttpServletRequest request) {
+        log.error("cross-platform-notification 未预期异常 → 55800，requestId={} {} {}", requestId(request), request.getMethod(), request.getRequestURI(), exception);
+
         return error(request, HttpStatus.INTERNAL_SERVER_ERROR, 55800, "cross-platform notification internal error");
     }
 }

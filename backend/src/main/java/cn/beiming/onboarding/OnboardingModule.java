@@ -1,5 +1,8 @@
 package cn.beiming.onboarding;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import cn.beiming.admission.AdmissionTrustedActor;
 import cn.beiming.admission.persistence.OnboardingPersistence;
 import jakarta.servlet.FilterChain;
@@ -1580,6 +1583,8 @@ class OnboardingException extends RuntimeException {
 
 @RestControllerAdvice(basePackages = "cn.beiming.onboarding")
 class OnboardingExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(OnboardingExceptionHandler.class);
+
     @ExceptionHandler(OnboardingException.class)
     ResponseEntity<Map<String, Object>> handle(OnboardingException ex) {
         return ResponseEntity.status(ex.httpStatus).body(error(ex.code, ex.getMessage()));
@@ -1592,6 +1597,8 @@ class OnboardingExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> handleUnexpected(Exception ex) {
+        log.error("onboarding 未预期异常 → 51800，requestId={}", OnboardingController.requestId(), ex);
+
         return ResponseEntity.status(500).body(error(51800, "onboarding internal error"));
     }
 

@@ -1,5 +1,8 @@
 package cn.beiming.pluginintegration;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import jakarta.annotation.PostConstruct;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -1602,6 +1605,8 @@ class PluginRequestIdFilter extends OncePerRequestFilter {
 
 @RestControllerAdvice(assignableTypes = PluginIntegrationController.class)
 class PluginExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(PluginExceptionHandler.class);
+
     @ExceptionHandler(PluginApiException.class)
     ResponseEntity<Map<String, Object>> api(PluginApiException exception, HttpServletRequest request) {
         return ResponseEntity.status(exception.status).body(errorBody(exception.code, exception.getMessage(), request));
@@ -1609,6 +1614,8 @@ class PluginExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<Map<String, Object>> fallback(Exception exception, HttpServletRequest request) {
+        log.error("plugin-integration 未预期异常 → 55700，requestId={} {} {}", request.getAttribute("requestId"), request.getMethod(), request.getRequestURI(), exception);
+
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(errorBody(55700, "plugin-integration internal error", request));
     }
 }

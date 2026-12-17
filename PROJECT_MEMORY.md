@@ -4194,3 +4194,38 @@ if (!applicationId.startsWith("app-")) throw new ExamException(409, 43910, "onbo
 
 - `scratch/verify-material-hardening.py` **16/16 PASS**：畸形字段 7 条全 400（`invalid kind`/`invalid mime`/`invalid file name`/`invalid number`）；helper 自投自审 3 接口 `403/42001`；admin 审 helper `200`；helper 审别人 `200`；admin 直发 `201 APPROVED` + 公开可见 `200`。
 - 注：验收脚本踩一次坑——`maxFileSizeBytes` 填 1024 但文件写 2048 字节 → `400/43712 file too large`，改 4096 后过。说明 `validateUploadedFile` 的尺寸校验生效。
+
+## 2026-12-17 13:xx：13 个模块的哑巴兜底 500 全部补日志，并加源码守卫
+
+**问题类别（沿用 material 那轮的发现）**
+
+每个业务模块各有独立 `@RestControllerAdvice`，兜底 `@ExceptionHandler(Exception.class)` 把未捕获异常包成该模块统一错误码后 `return 500`，**一行日志都不打**。线上看到 `53000`、`55400`、`51300` 这种码，`docker logs` 里干干净净，只能靠猜。此前已按模块补过的有 admin / content / changelog / community / activity / calendar / guide / material / resource / exam / whitelist。
+
+**本轮补齐的 13 个**
+
+`alerting`(55500) / `apigateway`(51250) / `attendance`(53000) / `backuprecovery`(55400) / `cloudrevesync`(55300) / `crossplatformnotification`(55800) / `notification`(51300) / `onboarding`(51800) / `onlinemap`(55600) / `opsimagemarket`(55900) / `pluginintegration`(55700) / `profile`(51200) / `serverstatus`(51500)。
+
+每个文件 +7 行：补 `org.slf4j.Logger/LoggerFactory` 导入、在 handler 类里加 `private static final Logger log`、兜底方法体首行 `log.error("<module> 未预期异常 → <code>，requestId={} …", …, ex)`。
+
+requestId 取值按各模块既有设施，别照抄：`request.getAttribute("requestId")`（alerting / backuprecovery / cloudrevesync / onlinemap / pluginintegration）、`RequestIdFilter.currentRequestId()`（apigateway / notification / profile / serverstatus）、`XxxController.requestId()`（attendance / onboarding）、`requestId(request)`（cpn / opsimagemarket）。
+
+**踩坑**：notification / profile / serverstatus 的 `currentRequestId()` 挂在 **`RequestIdFilter`** 上，不在 `XxxController`；首版写成 `XxxController.currentRequestId()` 编译报「找不到符号」，改 `RequestIdFilter.currentRequestId()` 才行。gateway 也是拿 `RequestIdFilter.currentRequestId()`。
+
+**守卫测试（先红后绿）**
+
+新增 `backend/src/test/java/cn/beiming/unifiedbackend/ExceptionHandlerLoggingGuardTest.java`：源码扫描，凡 `@ExceptionHandler(Exception.class)` 方法体里没有 `LOG/log/logger/LOGGER.error|warn(` 且没有 `LoggerFactory.getLogger(` 的，全部列出来并断言为空。
+
+- 补日志前红灯：13 处，行号 `alerting:1844 apigateway:1218 attendance:1869 backuprecovery:1376 cloudrevesync:1380 crossplatformnotification:2641 notification:2372 onboarding:1593 onlinemap:1558 opsimagemarket:1403 pluginintegration:1610 profile:2858 serverstatus:2131`
+- 补日志后绿灯：1 test / 0 failures
+- 全量：**962 tests, 0 failures — BUILD SUCCESS**（961 → 962，新增守卫 1 测）
+
+**真容器验收（只认日志出声）**
+
+- 重建 backend（jar md5 宿主=容器 `d14f2e732cedd704457904caabb03ff8`，healthy）
+- 手段：对 11 个模块的后台 POST 端点发残缺 JSON（`{"x":`），触发 `HttpMessageNotReadableException` → 兜底分支
+- 12 条 `ERROR ...<Module>ExceptionHandler : <module> 未预期异常 → <code>，requestId=req_...` 全部出现，且每条后面跟完整堆栈
+- **apigateway 未能运行态触发**：它的 advice 在 `/api/v1/**`，但未知路径被网关自己包成 `46200`、上游不可用包成 `46000`，正常路径上抛不出非 `GatewayApiException` 的异常。只由源码守卫保证，没有运行态证据。
+
+**没做（本轮的边界）**
+
+- 这些兜底仍一律回 500。其中一部分其实是调用方参数错误（残缺 JSON 应为 400）。**统一把 `HttpMessageNotReadableException` 映射 400 是独立的语义决定**，本轮只补可观测性，不动响应码，避免和既有契约测试的期望值冲突。
