@@ -1052,6 +1052,8 @@ PostgreSQL 是 `attendance` 正式持久化验收依据。成功写接口必须�
 
 错误码保持现有语义：字段校验失败 `400/40001`，分页非法 `400/40002`，排序非法 `400/40003`，未登录 `401/41000`，token 格式错误 `401/41003`，角色不足 `403/42001`，指南不存在 `404/43900`，分类不存在 `404/43901`，版本不存在 `404/43902`，入口不存在 `404/43903`，反馈不存在 `404/43904`，状态冲突 `409/43910`，slug 或分类或入口冲突 `409/43911`，规则版本冲突 `409/43913`，幂等冲突 `409/43914`，分类或入口仍被使用 `409/43915`，auth 依赖不可用或超时或结构不兼容分别返回 `502/46940`、`504/46941` 和 `502/46942`，profile 依赖不可用或超时或结构不兼容分别返回 `502/46950`、`504/46951` 和 `502/46952`，notification 不可用或超时分别返回 `502/46960` 和 `504/46961`，审计写入失败 `500/51901`，反馈审计写入失败 `500/51900`。
 
+**站内通知的 `actionUrl` 口径（2026-12-17 补）**：指南通知的收件人与跳转端必须配套——发给管理员/协助者（`OWNER`/`ADMIN`/`HELPER`）的「有新的指南投稿待审核」「指南有修改」「指南有撤回」「指南收到一条修正建议」一律跳后台：`/admin/guides/{guideId}`（反馈类 `/admin/guides/feedback`）。投稿稿件提交后仍在 `PENDING_REVIEW`/`NEEDS_CHANGES`/`REJECTED`，公开详情 `GET /articles/{guideId}` 只放行 `PUBLISHED` 且 `PUBLIC`（否则 `404/43900`），点 `/guides/{guideId}` 只会得到「这篇指南不存在，或还没有公开」。发给投稿/反馈作者的「你的指南修正建议已处理」仍跳 `/guides/{guideId}`（该指南已公开）。验收点：管理员收件箱里任何指向 `/guides/<id>` 且 `source_module=GUIDE` 的条目都是缺陷（可用 SQL 按 `action_url like '/guides/%' and source_module='GUIDE'` 自查，2026-12-17 实测库里 8 条全是在 `PENDING_REVIEW` 阶段发的投稿通知）。
+
 `guide` 当前只完成接口、契约测试和依赖降级边界，尚未进入正式 PostgreSQL 持久化阶段：`backend/src/main/resources/db/migration` 下没有 `guide` 迁移，`GET /admin/ops/summary` 自报 `PERSISTENT_STORAGE_NOT_ENABLED`。按仓库开发闭环，`guide` 的正式验收必须在补齐 Flyway 迁移、把契约测试升级为 `SpringBootTest` 加 `RANDOM_PORT` 的真实 HTTP 加 SQL 校验后重新完成，验收口径与其他已落库模块一致：业务表写入、`app_audit_logs`、`app_request_logs`、`app_idempotency_records` 同事务提交，并在测试日志输出 `SQL evidence`。
 
 ## material 模块接口

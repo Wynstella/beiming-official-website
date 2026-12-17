@@ -4229,3 +4229,41 @@ requestId 取值按各模块既有设施，别照抄：`request.getAttribute("re
 **没做（本轮的边界）**
 
 - 这些兜底仍一律回 500。其中一部分其实是调用方参数错误（残缺 JSON 应为 400）。**统一把 `HttpMessageNotReadableException` 映射 400 是独立的语义决定**，本轮只补可观测性，不动响应码，避免和既有契约测试的期望值冲突。
+
+## 2026-12-17 14:xx：指南投稿通知的「去处理」指向公开页，点进去 404
+
+**现象（花蝉截图）**
+
+后台消息中心「有新的指南投稿待审核：验收指南 459740」→ 点「去处理」→ 前端路由 `/guides/<guideId>` → 页面红字「这篇指南不存在，或还没有公开。」（接口 `GET /api/v1/guides/articles/{guideId}` 回 `404 / 43900`）。
+
+**根因**
+
+`GuideModule.submitMyArticle` 发 `GuideContentEvent.SUBMITTED` 时 `actionUrl` 传的是 `"/guides/" + guideId`。稿件此刻状态是 `PENDING_REVIEW`，公开详情只放行 `PUBLISHED` 且 `PUBLIC`——这条链从第一天就是死链。同批的 `UPDATED` / `RESTORED` 都指向 `/admin/guides/{guideId}`、`FEEDBACK_CREATED` 指向 `/admin/guides/feedback`，只有投稿这一条写错了端。库里已积 8 条同类历史错链（`notification_messages.source_module='GUIDE' AND action_url LIKE '/guides/%' AND title LIKE '有新的指南投稿待审核%'`）。
+
+**改动**
+
+- `GuideModule.submitMyArticle`：actionUrl 改 `"/admin/guides/" + guideId`。
+- `V54__fix_guide_submit_notification_action_url.sql`：按 `source_id` 把历史 8 条错链回填成 `/admin/guides/<id>`。
+- 新增 `GuideSubmitNotificationActionUrlTest`（unifiedbackend，MockMvc）：user 建稿 → submit-review → 公开详情必 `404/43900` → admin `GET /notifications/me?sourceModule=GUIDE` 里该条标题为「有新的指南投稿待审核：<标题>」且 `actionUrl == /admin/guides/<guideId>`。
+- `docs/api-reference.md` guide 章节补「站内通知 actionUrl 口径」：收件人与跳转端必须配套；管理员收件箱里出现 `source_module=GUIDE` 且指向 `/guides/<id>` 的条目即缺陷（可用 SQL 自查）。
+
+**测试**
+
+- 红灯：`GuideSubmitNotificationActionUrlTest` 先红在 `expected /admin/guides/guide-notify-url-8b78aaa0 but was /guides/guide-notify-url-8b78aaa0`。（首跑还踩一次：测试里公开详情写成 `/api/v1/guides/<id>` 回 500，真路径是 `/api/v1/guides/articles/<id>`。）
+- 绿灯：`GuideSubmitNotificationActionUrlTest,GuideApiContractTest,GuideMyArticlesTest` → 17 tests / 0 fail。
+- 后端全量：962 → 963 tests，0 failures。
+
+**真容器验收**
+
+- 先 `mvn package -DskipTests` 再 `docker compose build backend` + `up -d --force-recreate backend`（Dockerfile 只 COPY target/*.jar，直接 build 会把旧 jar 打进去）。容器内 `/app/unified-backend-service.jar` md5 `97a09b4247b0091aab3eb44f50fdea4c` = 宿主；flyway `54|t`；历史错链 count 归 0。
+- `scratch/verify-guide-notify-url.py` 9 checks / 0 failed：建稿→提交→admin 收件箱 actionUrl 是 `/admin/guides/<id>`、公开详情 `404/43900`、历史错链 0、清理稿 `request-changes`→`archive` 各 200。
+- 全库扫了一遍 `action_url` 形态：除 GUIDE 投稿外都是 `/admin/...` 或 `/me/notifications`，未发现同类错端。
+
+**踩坑：`PENDING_REVIEW` 的稿不能直接 `archive`**
+
+`archive` 的状态机只放行 `DRAFT/REJECTED/NEEDS_CHANGES/OFFLINE/APPROVED`，验收脚本清理要 `request-changes` → `archive` 两步。首轮脚本用 POST 打 `/guides/admin/articles/<id>/archive` 拿 502，正确方法是 `PATCH /api/v1/guides/admin/articles/<id>/archive`。
+
+**没做（本轮边界）**
+
+- 前端 `NotificationPage` 的「去处理」是 `<a href>` 整页跳，没改成 SPA `Link`（能通，不是本 bug）。
+- 其他模块通知的 actionUrl 没逐条在真容器点通，只做了形态扫库。

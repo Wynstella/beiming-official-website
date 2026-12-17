@@ -950,7 +950,7 @@ class GuideStore {
         // 管理员/协助者的消息中心要看见这条，否则用户投了稿没人知道
         // 第二个参数是 guideTitle —— Listener 拿它拼「有新的指南投稿待审核：<标题>」
         notifyStaff(GuideContentEvent.SUBMITTED, guide.title, "提交审核，等待处理。",
-                guideId, "/guides/" + guideId);
+                guideId, "/admin/guides/" + guideId);
         return payload;
     }
 
