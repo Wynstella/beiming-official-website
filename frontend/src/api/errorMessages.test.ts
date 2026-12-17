@@ -21,6 +21,11 @@ describe('describeApiError', () => {
     expect(describeApiError(43111)).toContain('显示名已被使用')
   })
 
+  it('发码限流 44103 有中文说明', () => {
+    // 2026-12-17：发码端点加限流，10 分钟 10 次，超限 429/44103
+    expect(describeApiError(44103, 'verification code requested too frequently')).toContain('太频繁')
+  })
+
   it('把登录类错误翻译成具体原因', () => {
     expect(describeApiError(41100)).toContain('用户名或密码错误')
     expect(describeApiError(41102)).toContain('封禁')

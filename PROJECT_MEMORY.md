@@ -4303,3 +4303,43 @@ requestId 取值按各模块既有设施，别照抄：`request.getAttribute("re
 **没做（本轮边界）**
 - `scratch/verify-gateway-admin-auth.py` 里 `fake-session` 用的 token 是 `bad-token-x`，不是真的 `ses_xxx` 形态（`hasLocalSessionResolver` 对任何无效 token 都回 41001，够了）。
 - 代理业务路由（非 `/gateway/admin/**`）的身份透传没在容器里单独验；只验了管理接口。
+
+## 2026-12-17 16:5x 注册发码链路加固（限额 / 信任边界 / 顺序 / 占用）
+
+**背景**：花蝉 12-17 交办「查注册发码的漏洞并修复」。前一轮只把 502 归因到 QQ SMTP 对不存在收件人回 550（错误码 43123），不是配置问题。这轮逐条查 `AuthModule` 发码链路，找出 5 个真漏洞：
+
+1. **发码端点完全无限流**：`POST /auth/email/code` 与 `/auth/me/email/code` 都没有任何次数限制——换邮箱就能无限刷我们的 QQ SMTP 发骚扰邮件（发多了 QQ 直接回 `Authentication failed`）。
+2. **`AuthStore.clientIp` 无条件信 `X-Forwarded-For` 第一个地址**：客户端自己写个头就每请求一个新桶，注册限流（5 次/10 分钟）形同虚设。
+3. **前端反代不透传客户端地址**：`frontend/StaticFileServer.java` 转发 `/api/**` 时只带 Content-Type / Authorization，后端 `remoteAddr` 恒为反代容器 IP（172.18.0.4 或 172.18.0.1）→ **全站共用同一个注册限流桶**。实测经 18080 连打 6 次错邀请码，第 6 次 429/44101。
+4. **注册校验顺序反了**：`consumeEmailCode(email, emailCode)` 在 `invitationByRawCodeForUse(rawCode)` 之前——邀请码填错一次，邮箱验证码也一起烧掉，用户得重收邮件。
+5. **`POST /me/email/verify` 不查目标邮箱是否已被别的账号占用**：直接把邮箱写到自己账号上。
+
+**改动**
+- `AuthModule.java`：
+  - `sendEmailCodeForRegistration(HttpServletRequest, String)` 带 request；新增 `checkEmailCodeSendLimit(key)`，常量 `EMAIL_CODE_SEND_LIMIT = 10`，窗口复用 `REGISTER_WINDOW`（10 分钟），新桶 `emailCodeSendAttempts`。注册发码按 `ip:<clientIp>`，登录态发码按 `user:<userId>`。超限 `429/44103 verification code requested too frequently`。
+  - `clientIp(request)`：仅当 `remoteAddr` 是回环/私有网段（127./::1/10./172.16-31./192.168./169.254./fc-fd/fe8x）才看 XFF，并且**取最后一个非空项**（反代追加的那个）；否则直接用 `remoteAddr`。新增 `isTrustedProxy(address)`。
+  - `register`：`invitationByRawCodeForUse` + OWNER 拦截 + 耗尽检查 全部挪到 `consumeEmailCode` 之前。
+  - `verifyEmailCode`：比对验证码前查占用，占用抛 `409/43118` 且不消费验证码。
+  - `reset()` 清 `emailCodeSendAttempts`。
+- `frontend/StaticFileServer.java`：代理 `/api/**` 时把连接对端地址追加到 `X-Forwarded-For` 末尾（已有值则 `existing + ", " + peer`，不覆盖）；用 `javac -d container StaticFileServer.java` 重编 `.class`（major 65 = Java 21，与镜像一致）。
+- `frontend/src/api/errorMessages.ts` + `.test.ts`：`44103: '验证码发得太频繁了，过一会儿再试'`，补一条测试。
+- `docs/api-reference.md`「邮箱验证码与自助改昵称」：补「发码限流与客户端地址口径」（10 分钟 10 次、44103、XFF 信任边界与取末尾、verify 占用 43118、register 校验顺序）；错误码清单加 44103。
+
+**测试**
+- 新增 `auth/EmailCodeHardeningTest`（6 条新用例 + 继承基类共 52 条）。
+- 红灯 6/6 全红（429 实得 503、XFF 取到第一个、验证码被烧成 400/43124、占用返回 200）。
+- 绿灯：`EmailCodeHardeningTest` 52/52；auth 相关六类 129/129；后端全量 **1018 tests / 0 fail / 0 err**（上轮 963 → +55）。
+- 前端：`errorMessages.test.ts` 11/11；`scripts/deploy-frontend.sh` 全绿（产物 `index-CnVbWwuY.js`）。
+
+**真容器验收**
+- backend jar md5 `80d06a3957912d9a7257dfab1c9552cd` = 容器内；`/app/unified-backend-service.jar` 已换。
+- `scratch/verify-email-code-hardening-v2.py` 5 checks / 0 failed：
+  `limit-hit-at-11th`（前 10 次非 44103、第 11 次 429/44103）、`spoof-first-hop-ignored`（`198.51.100.1, 203.0.113.210` 仍 429/44103）、`new-peer-new-bucket`（换地址 → 502/43123）、`proxy-spoof-first-hop-ignored`（经 18080 伪造首跳仍 429/44103，因为取到反代追加的 172.18.0.1）、`register-checks-invitation-before-code`（404/43101）。
+
+**坑**
+- 验收脚本首版假设「10 次全是 502/43123」失败：部分 `13x` 开头 QQ 信箱真实存在，SMTP 真投递回 200/code:0。改成「不是 44103 就算没被限」。连打 11 封后 QQ SMTP 还会回一次 `Authentication failed`（发信频率保护，非代码问题）。
+- 写 `scratch` 新脚本时 `write_file` 拒覆盖未经完整读取的旧文件，另起 `-v2.py`。
+
+**没做（本轮边界）**
+- 43123 的文案「多半是邮箱地址写错了」对 QQ SMTP 风控/认证失败也生效，不准确；单独议题未动。
+- 登录限流仍按用户名（`loginFailures` key=username）且永不衰减（内存计数，只在登录成功时清零）——是有意防撞库，这轮没碰。

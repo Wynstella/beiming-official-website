@@ -108,7 +108,7 @@ class AuthController {
     ResponseEntity<Map<String, Object>> sendRegistrationEmailCode(HttpServletRequest request,
                                                                   @RequestBody(required = false) Map<String, Object> body) {
         body = bodyOrEmpty(body);
-        store.sendEmailCodeForRegistration(requiredString(body, "email"));
+        store.sendEmailCodeForRegistration(request, requiredString(body, "email"));
         return ok(Map.of("sent", true));
     }
 
@@ -1511,6 +1511,8 @@ class AuthStore implements AuthSessionResolver {
     private static final java.time.Duration EMAIL_CODE_TTL = java.time.Duration.ofMinutes(10);
     private static final java.time.Duration EMAIL_CODE_COOLDOWN = java.time.Duration.ofSeconds(60);
     private static final int EMAIL_CODE_MAX_ATTEMPTS = 5;
+    /** 发码限流：同一客户端地址（或同一登录用户）10 分钟最多 10 次，超限 429/44103。 */
+    private static final int EMAIL_CODE_SEND_LIMIT = 10;
     private static final java.security.SecureRandom SECURE_RANDOM = new java.security.SecureRandom();
     private final Map<String, UserAccount> usersById = new ConcurrentHashMap<>();
     private final Map<String, String> userIdByUsername = new ConcurrentHashMap<>();
@@ -1569,23 +1571,67 @@ class AuthStore implements AuthSessionResolver {
 
     /**
      * 取客户端 IP 作为限流键。
-     * 容器前面可能有反向代理，优先读 X-Forwarded-For 的第一个地址；
-     * 都没有就退回 remoteAddr。拿不到就用固定串，避免 NPE 把注册整个打挂。
+     *
+     * <p>2026-12-17 收紧：以前无条件读 {@code X-Forwarded-For} 的第一个地址——那是客户端
+     * 自己能写的，随便编一个就能每请求一个新桶，注册限流（5 次/10 分钟）形同虚设。
+     * 现在只有当 TCP 对端是回环或私有网段（本机反代 / 容器网）时才采信这个头，并且取
+     * **最后一个**非空项（由反代追加的那个）；否则一律用 TCP 对端地址。</p>
      */
     static String clientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            int comma = forwarded.indexOf(',');
-            String first = comma > 0 ? forwarded.substring(0, comma) : forwarded;
-            if (!first.isBlank()) {
-                return first.trim();
+        String remote = request.getRemoteAddr();
+        if (isTrustedProxy(remote)) {
+            String forwarded = request.getHeader("X-Forwarded-For");
+            if (forwarded != null && !forwarded.isBlank()) {
+                String[] parts = forwarded.split(",");
+                for (int i = parts.length - 1; i >= 0; i--) {
+                    String hop = parts[i].trim();
+                    if (!hop.isEmpty()) {
+                        return hop;
+                    }
+                }
             }
         }
-        String remote = request.getRemoteAddr();
         return remote == null || remote.isBlank() ? "unknown" : remote;
     }
 
+    /** 回环或私有网段：只有这些地址才可能是本机/容器的反向代理。 */
+    static boolean isTrustedProxy(String address) {
+        if (address == null || address.isBlank()) {
+            return false;
+        }
+        String normalized = address.trim();
+        int zone = normalized.indexOf('%');
+        if (zone > 0) {
+            normalized = normalized.substring(0, zone);
+        }
+        if ("127.0.0.1".equals(normalized) || "::1".equals(normalized) || "0:0:0:0:0:0:0:1".equals(normalized)) {
+            return true;
+        }
+        if (normalized.startsWith("10.") || normalized.startsWith("192.168.")) {
+            return true;
+        }
+        if (normalized.startsWith("172.")) {
+            String[] parts = normalized.split("\\.");
+            if (parts.length == 4) {
+                try {
+                    int second = Integer.parseInt(parts[1]);
+                    return second >= 16 && second <= 31;
+                } catch (NumberFormatException ignored) {
+                    return false;
+                }
+            }
+        }
+        if (normalized.startsWith("169.254.")) {
+            return true;
+        }
+        // IPv6 ULA (fc00::/7) 与链路本地 (fe80::/10)
+        String lower = normalized.toLowerCase(Locale.ROOT);
+        return lower.startsWith("fc") || lower.startsWith("fd") || lower.startsWith("fe8")
+                || lower.startsWith("fe9") || lower.startsWith("fea") || lower.startsWith("feb");
+    }
+
     private final Map<String, AttemptWindow> registerAttempts = new ConcurrentHashMap<>();
+    private final Map<String, AttemptWindow> emailCodeSendAttempts = new ConcurrentHashMap<>();
     private final Map<String, Integer> passwordResetAttempts = new ConcurrentHashMap<>();
     private boolean failNextSessionCreation;
     private boolean failNextAudit;
@@ -1624,6 +1670,7 @@ class AuthStore implements AuthSessionResolver {
         mfaByUser.clear();
         mfaTickets.clear();
         registerAttempts.clear();
+        emailCodeSendAttempts.clear();
         passwordResetAttempts.clear();
         failNextSessionCreation = false;
         failNextAudit = false;
@@ -1931,7 +1978,6 @@ class AuthStore implements AuthSessionResolver {
         if (emailInUse(email)) {
             throw new ApiException(43118, HttpStatus.CONFLICT, "email already in use");
         }
-        consumeEmailCode(email, emailCode);
         InvitationRecord invitation = invitationByRawCodeForUse(rawCode);
         if (invitation.boundRoles.contains("OWNER")) {
             throw new ApiException(42101, HttpStatus.FORBIDDEN, "owner cannot be registered");
@@ -1939,6 +1985,8 @@ class AuthStore implements AuthSessionResolver {
         if (invitation.usedCount >= invitation.maxUses) {
             throw new ApiException(43114, HttpStatus.CONFLICT, "invitation exhausted");
         }
+        // 2026-12-17：验证码放到邀请码校验之后再消费——邀请码填错一次不该把邮箱验证码也烧掉。
+        consumeEmailCode(email, emailCode);
         String id = "usr_" + UUID.randomUUID();
         int beforeUsedCount = invitation.usedCount;
         int beforeUsageSize = invitation.usageRecords.size();
@@ -2204,6 +2252,7 @@ class AuthStore implements AuthSessionResolver {
         if (email == null || !QQ_EMAIL_PATTERN.matcher(email).matches()) {
             throw ApiException.badRequest("email");
         }
+        checkEmailCodeSendLimit("user:" + current.user.id);
         for (UserAccount other : usersById.values()) {
             if (!other.id.equals(current.user.id) && email.equals(other.email)) {
                 throw new ApiException(43118, HttpStatus.CONFLICT, "email already in use");
@@ -2255,6 +2304,13 @@ class AuthStore implements AuthSessionResolver {
             emailCodes.remove(codeKey);
             throw new ApiException(43126, HttpStatus.TOO_MANY_REQUESTS, "too many attempts");
         }
+        // 2026-12-17：目标邮箱已被别的账号占用就不能绑过去（原来是直接覆盖）。
+        // 放在比对密码之前、且不消费验证码，占用冲突反复提交仍是 409/43118。
+        boolean occupied = usersById.values().stream()
+                .anyMatch(other -> !other.id.equals(current.user.id) && email.equalsIgnoreCase(other.email));
+        if (occupied) {
+            throw new ApiException(43118, HttpStatus.CONFLICT, "email already in use");
+        }
         if (!record.code().equals(code)) {
             emailCodes.put(codeKey, record.withAttempt());
             throw new ApiException(43127, HttpStatus.BAD_REQUEST, "verification code incorrect");
@@ -2275,14 +2331,24 @@ class AuthStore implements AuthSessionResolver {
      * <p>2026-12-01 花蝉要「注册时就绑邮箱、以后能用邮箱登录」，所以发码必须能在没有
      * 会话的情况下进行；邮箱已被占用就直接拒，避免把码发给别人。</p>
      */
-    synchronized void sendEmailCodeForRegistration(String email) {
+    synchronized void sendEmailCodeForRegistration(HttpServletRequest request, String email) {
         if (email == null || !QQ_EMAIL_PATTERN.matcher(email).matches()) {
             throw ApiException.badRequest("email");
         }
+        // 2026-12-17：发码端点以前完全没限流——换邮箱就能无限刷我们的 SMTP 发骚扰邮件。
+        checkEmailCodeSendLimit("ip:" + clientIp(request));
         if (emailInUse(email)) {
             throw new ApiException(43118, HttpStatus.CONFLICT, "email already in use");
         }
         issueEmailCode(email, null);
+    }
+
+    /** 发码限流：同一 key 10 分钟窗口内最多 {@link #EMAIL_CODE_SEND_LIMIT} 次。 */
+    private void checkEmailCodeSendLimit(String key) {
+        int attempts = nextAttempt(emailCodeSendAttempts, key);
+        if (attempts > EMAIL_CODE_SEND_LIMIT) {
+            throw new ApiException(44103, HttpStatus.TOO_MANY_REQUESTS, "verification code requested too frequently");
+        }
     }
 
     /** 邮箱是否已被某个账号占用（大小写不敏感）。 */

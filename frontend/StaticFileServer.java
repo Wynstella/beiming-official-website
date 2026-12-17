@@ -44,6 +44,15 @@ public class StaticFileServer {
       if (authorization != null) {
         builder.header("Authorization", authorization);
       }
+      // 2026-12-17：把连接对端地址追加进 X-Forwarded-For。以前一个头都不带，后端
+      // remoteAddr 永远是反代容器 IP，全站共用同一个注册/发码限流桶（第 6 次就 44101）。
+      // 追加在末尾（不覆盖客户端自带的值）：后端只取最后一个且只信任私有网段对端。
+      String peer = exchange.getRemoteAddress() == null ? null
+          : exchange.getRemoteAddress().getAddress().getHostAddress();
+      if (peer != null && !peer.isBlank()) {
+        String existing = exchange.getRequestHeaders().getFirst("X-Forwarded-For");
+        builder.header("X-Forwarded-For", existing == null || existing.isBlank() ? peer : existing + ", " + peer);
+      }
       HttpRequest request = builder.build();
       HttpResponse<byte[]> response = CLIENT.send(request, HttpResponse.BodyHandlers.ofByteArray());
       response.headers().firstValue("content-type").ifPresent(value -> exchange.getResponseHeaders().set("Content-Type", value));
