@@ -1,0 +1,18 @@
+spring:
+  config:
+    activate:
+      on-profile: prod
+
+# 生产环境禁止使用空值或仓库内置测试值。环境变量缺失时 Spring 启动失败。
+api-gateway:
+  internal-signing-secret: ${BEIMING_GATEWAY_SIGNING_SECRET}
+
+beiming:
+  admin:
+    test-mode: false
+  internal:
+    play-session-key: ${BEIMING_PLAY_SESSION_KEY}
+
+ops-core:
+  trusted-gateway:
+    internal-signing-secret: ${BEIMING_GATEWAY_SIGNING_SECRET}

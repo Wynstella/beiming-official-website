@@ -83,7 +83,7 @@ class GatewayController {
     private final boolean localStubTokensEnabled;
 
     GatewayController(GatewayState state, GatewayHttpClient client, ObjectMapper objectMapper,
-                      @Value("${api-gateway.internal-signing-secret:local-test-gateway-signing-secret}") String internalSigningSecret,
+                      @Value("${api-gateway.internal-signing-secret:}") String internalSigningSecret,
                       org.springframework.beans.factory.ObjectProvider<cn.beiming.core.AuthSessionResolver> sessionResolver,
                       @Value("${api-gateway.auth.local-stub-tokens-enabled:false}") boolean localStubTokensEnabled) {
         this.state = state;

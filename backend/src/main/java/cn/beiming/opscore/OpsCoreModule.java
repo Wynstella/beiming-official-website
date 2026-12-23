@@ -56,7 +56,7 @@ class OpsCoreController {
 
     OpsCoreController(@Value("${server.port}") int port,
                       @Value("${ops-core.test-controls.enabled:false}") boolean testControlsEnabled,
-                      @Value("${ops-core.trusted-gateway.internal-signing-secret:local-test-gateway-signing-secret}") String trustedGatewaySigningSecret,
+                      @Value("${ops-core.trusted-gateway.internal-signing-secret:}") String trustedGatewaySigningSecret,
                       OpsCoreRegistry registry,
                       OpsCoreSmokeCoordinator smoke) {
         this.port = port;

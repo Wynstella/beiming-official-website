@@ -42,13 +42,15 @@ spring:
       max-request-size: 220MB
 
 api-gateway:
-  internal-signing-secret: local-test-gateway-signing-secret
+  # 默认值仅供本地开发与测试；生产 profile 不提供默认值，缺失密钥时直接阻止启动。
+  internal-signing-secret: ${BEIMING_GATEWAY_SIGNING_SECRET:local-test-gateway-signing-secret}
   upstreams:
     portal-core-base-url: http://127.0.0.1:8134
     ops-core-base-url: http://127.0.0.1:8133
 
 beiming:
   admin:
+    # 默认配置保留本地测试兼容性，生产 profile 会强制关闭。
     test-mode: true
   admission-core:
     test-control-headers:
@@ -96,6 +98,8 @@ changelog:
 ops-core:
   test-controls:
     enabled: false
+  trusted-gateway:
+    internal-signing-secret: ${BEIMING_GATEWAY_SIGNING_SECRET:local-test-gateway-signing-secret}
   http-smoke:
     gateway-base-url: http://127.0.0.1:8135
     timeout-ms: 1500
